@@ -1,3 +1,4 @@
+import {disclosureReplyCurrent} from '../disclosure-follow/chat';
 import {currentQuestionConnection,questionReceiptText,quotedQuestionEvidence,rememberQuestionReceipt} from '../library/question-receipt';
 import {decisionSourceVisible} from './decision-evidence';
 import {followupStillCurrent} from './judgment-chat';
@@ -63,6 +64,7 @@ export function feishuResult(run:Run){if(run.mode==='feishu_ingest'){
    return ref&&decisionSourceVisible(id,ref.version,s);
   }))return null;
  }
+ if(saved?.disclosureView){const s=scopeFor(run.id);if(!s||!disclosureReplyCurrent(s,saved))return null;}
  if(saved?.questionEvidenceParent){
   const s=scopeFor(run.id),evidence=s&&quotedQuestionEvidence(s,saved.questionEvidenceParent);
   if(!evidence||evidence.match.sourceKey!==saved.evidenceFingerprint)return null;

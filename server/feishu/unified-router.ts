@@ -1,3 +1,4 @@
+import {routeDisclosureFollow,type DisclosureReply} from '../disclosure-follow/chat';
 import {dismissQuotedQuestion,questionReceiptRef,quotedQuestionEvidence} from '../library/question-receipt';
 import {dilemmaFollowup} from './dilemma-followup';
 import {routeWatchReview} from './watch-review-route';
@@ -16,7 +17,7 @@ import {answerRecords} from '../library/answers';
 import {observationSummary,setObservationStatus} from '../observation/service';
 import {readPost} from './content';
 import {scopeFor,requireScope,profile,taskAllowed,eventBy,eventBySignal,mapped,candidates,previous,eventText,type Scope,type RadarEvent} from './unified-store';
-export type Routed={text:string;entryIds:string[];events?:string[];checks?:string[];conversation?:boolean;watchReview?:string;watchReviewHash?:string;watchReviewChoices?:string[];watchNoteId?:number;questionEvidenceParent?:string;evidenceFingerprint?:string};
+export type Routed=DisclosureReply & {text:string;entryIds:string[];events?:string[];checks?:string[];conversation?:boolean;watchReview?:string;watchReviewHash?:string;watchReviewChoices?:string[];watchNoteId?:number;questionEvidenceParent?:string;evidenceFingerprint?:string};
 const personal=/(我的|个人|之前保存|结合.{0,16}(资料|笔记|研报)|收藏|记下来|存下来|记录|暂停|停止)/;
 const save=/(记下来|存下来|收藏|保存|收录)/;
 function lookup(s:Scope,text:string,row:any){const explicit=[...text.matchAll(/\bE-(\d+)\b/gi)].map(x=>+x[1]);if(explicit.length)return [...new Set(explicit)].map(n=>eventBy(s,n)).filter((x):x is RadarEvent=>!!x);for(const parent of [row.parent,s.thread])if(parent){const result=mapped(s,parent);if(result.length)return result;}return [];}
@@ -31,6 +32,10 @@ export async function chat(run:Run,text:string,callOverride?:ModelCall):Promise<
 export async function routeUnified(run:Run,row:any,callOverride?:ModelCall):Promise<Routed|null>{const s=scopeFor(run.id);if(!s||!profile())return null;requireScope(s);const content=JSON.parse(row.content),post=row.type==='post'?readPost(content):null;let text=(post?post.text:row.type==='text'?String(content.text||''):'').replace(/@_user_\d+/g,'').trim();
  // Do not even call library target resolution before the scene decision.
  if(s.scene==='group'&&row.type!=='text'&&!(post&&!post.attachments.length&&!post.unsupported.length))return {text:'群里仅解释雷达信号；资料请发到知衡私聊。',entryIds:[]};
+ if(s.scene==='p2p'&&(row.type==='text'||post&&!post.attachments.length&&!post.unsupported.length)){
+  const followed=routeDisclosureFollow(run,s,text,row.parent);
+  if(followed)return followed;
+ }
  if(s.scene==='p2p'&&row.type==='text'&&row.parent&&/^(?:看依据|查看依据|看看原文|看原文|原文|看上下文)[。！!\s]*$/.test(text)){
   const evidence=quotedQuestionEvidence(s,row.parent);
   if(evidence)return {text:evidence.match.title+' · '+evidence.match.locator+'\n'+evidence.excerpt,entryIds:[evidence.match.entryId],

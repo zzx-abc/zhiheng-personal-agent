@@ -1,5 +1,7 @@
 import {tickPersonalWatches} from './personal-watch/service';
-import {syncFeishu,feishuTransport} from './feishu/runtime';
+import {syncFeishu,feishuTransport,privateDeliveryReady,sendFeishuText} from './feishu/runtime';
+import {recoverDisclosureFollows,tickDisclosureFollows} from './disclosure-follow/service';
+import {deliverDisclosureNotice} from './disclosure-follow/delivery';
 import {processFeishu} from './feishu/receiver';
 import {processLibrary,recoverLibrary} from './library/processor';
 import {indexLibrary} from './library/service';
@@ -19,7 +21,7 @@ import {dataDir} from './db';
 const lock=path.join(dataDir,'worker.lock');
 try{const fd=openSync(lock,'wx',0o600);writeFileSync(fd,String(process.pid));closeSync(fd);}catch{let alive=true;try{process.kill(Number(readFileSync(lock,'utf8')),0);}catch{alive=false;}if(alive)throw Error('已有后台正在运行，拒绝启动第二个发送者');unlinkSync(lock);const fd=openSync(lock,'wx',0o600);writeFileSync(fd,String(process.pid));closeSync(fd);}
 process.on('exit',()=>{try{if(readFileSync(lock,'utf8')===String(process.pid))unlinkSync(lock);}catch{}});
-reconcileLegacyReservations();recoverPendingUsage();beatWorker();
+reconcileLegacyReservations();recoverPendingUsage();recoverDisclosureFollows();beatWorker();
 // Exclusive worker lock held. Resume only journaled read-only research, prior to delivery.
 exec("UPDATE runs SET status='queued',phase='research_resume' WHERE mode='feishu_ingest' AND status='running' AND id IN (SELECT run_id FROM research_items)");
 let quitting=false;const lanes=new WorkerLanes();
@@ -32,6 +34,8 @@ async function loop(){while(!quitting){
  recoverPendingUsage();recoverLibrary();tickWeekly();tickObservations();
  lanes.launch('connection',syncFeishu);
  lanes.launch('personal-watch',()=>tickPersonalWatches(feishuTransport.send!));
+ lanes.launch('disclosure-follow',async()=>{await tickDisclosureFollows();});
+ if(privateDeliveryReady())lanes.launch('disclosure-delivery',()=>deliverDisclosureNotice(sendFeishuText));
  lanes.launch('delivery',async()=>{collectNotifications();await deliverNotification();});
  for(const mode of dedicated)if(!lanes.busy(mode)){const run=claim([mode]);if(run)lanes.launch(mode,()=>execute(run));}
  if(!lanes.busy('general')){const run=claim(dedicated,true);if(run)lanes.launch('general',()=>execute(run));}

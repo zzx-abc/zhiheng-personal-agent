@@ -34,7 +34,7 @@ function episodeQualification(text:string){
  return /^(?:你理解错了[，,。]?)?(?:[那这]只是|[那这]是|只是)(?:我)?(?:当时的?|一次(?:性的?)?|那次的?)?(?:担心|担忧|尝试|试仓)(?:而已)?[，,。]?(?:并?不是|不算|不代表)(?:我的?)?(?:(?:一贯|固定|长期|交易)的?){0,2}(?:规则|原则)[。！!]?$/u.test(text.replace(/\s/g,''));
 }
 const correctionText=/错引|引错|不要.{0,6}(关联|联系)|理解错|不是这件事|不是同一|别.{0,5}(关联|联系|当作)|不是我的.{0,4}(规则|原则)|只是.{0,12}(担心|尝试)|那次.{0,8}不是/;
-function recordTurn(run:Run,text:string,kind:string){
+export function recordTurn(run:Run,text:string,kind:string){
  const existing=one<{record_id:string}>('SELECT record_id FROM judgment_turns WHERE run_id=?',run.id);
  if(existing)return existing.record_id;
  // An inbound run already records the owner's exact input and creation time.

@@ -103,10 +103,16 @@ export function cancel(runId:string) {exec("UPDATE runs SET status='cancelled',f
 export function pauseTask(taskId:string,status:string) {if(one<{trigger:string}>('SELECT trigger FROM tasks WHERE id=?',taskId)?.trigger==='observation')throw Error('请从持续观察入口调整任务状态');if(status==='active'){const task=one<{topic_id:string}>('SELECT topic_id FROM tasks WHERE id=?',taskId);if(!task||one<Topic>('SELECT * FROM topics WHERE id=?',task.topic_id)?.status!=='active')throw Error('关联关注已暂停，请先恢复关注再恢复跟进');}exec('UPDATE tasks SET status=?,updated_at=? WHERE id=?',status,now(),taskId);if(status!=='active')for(const r of all<Run>("SELECT * FROM runs WHERE task_id=? AND status IN ('queued','running','blocked')",taskId))cancel(r.id);}
 export function addMemory(content:string,kind:string,topicId:string|null) {const source=addRecord(content,topicId,'explicit_memory');const key=id(),at=now();transaction(()=>{exec('INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?)',key,topicId,kind,content,'active',source,content,at,at,null);bump();});return key;}
 export function correctMemory(memoryId:string,correction:string) {const m=one<Memory>('SELECT * FROM memories WHERE id=?',memoryId);if(!m)throw Error('记忆不存在');transaction(()=>{exec("UPDATE memories SET status='withdrawn',updated_at=? WHERE id=?",now(),memoryId);const source=addRecord(correction,m.topic_id,'correction');const at=now();exec('INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?)',id(),m.topic_id,'correction',correction,'active',source,correction,at,at,memoryId);bump();invalidateGenerated(m.topic_id);});}
+// Disclosure receipts have exact dependencies and their own scoped deletion trigger.
+// Keep the broader invalidation policy for legacy outputs without those references.
+function unboundResults(){
+ return one("SELECT 1 FROM sqlite_master WHERE type='view' AND name='disclosure_reply_references'")
+  ? ' AND NOT EXISTS(SELECT 1 FROM disclosure_reply_references ref WHERE ref.run_id=runs.id)' : '';
+}
 export function invalidateGenerated(topicId:string|null){
  if(topicId)exec("UPDATE working_states SET status='stale' WHERE topic_id=? AND status='current'",topicId);else exec("UPDATE working_states SET status='stale' WHERE status='current'");
- const runs=topicId?all<Run>('SELECT * FROM runs WHERE topic_id=?',topicId):all<Run>('SELECT * FROM runs');
- for(const r of runs){if(r.status==='succeeded'||r.status==='partial'){exec("UPDATE runs SET status='stale',error='相关记忆已更新，此分析仅供查看历史，不能作为当前结论' WHERE id=?",r.id);} }
+ exec(`UPDATE runs SET status='stale',error='相关记忆已更新，此分析仅供查看历史，不能作为当前结论'
+  WHERE status IN ('succeeded','partial') ${topicId?'AND topic_id=?':''}${unboundResults()}`,...(topicId?[topicId]:[]));
 }
 export function deleteRecord(recordId:string) {
  const row=one<RecordRow>('SELECT * FROM records WHERE id=?',recordId);if(!row)return;
@@ -114,7 +120,7 @@ export function deleteRecord(recordId:string) {
  transaction(()=>{bump();
  // Generated reports may quote any earlier record. Remove derived outputs conservatively.
  exec("DELETE FROM working_states");exec("DELETE FROM records WHERE role='assistant'");exec('DELETE FROM reports');exec('DELETE FROM evidence');exec('DELETE FROM events');
- exec("UPDATE runs SET status='stale',result=NULL,error='来源删除后已清除派生分析。需要时请重新分析。',finished_at=? WHERE status!='cancelled'",now());
+ exec("UPDATE runs SET status='stale',result=NULL,error='来源删除后已清除派生分析。需要时请重新分析。',finished_at=? WHERE status!='cancelled'"+unboundResults(),now());
  exec("DELETE FROM memories WHERE status='candidate'");exec('DELETE FROM records WHERE id=?',recordId);
  });
  syncCards();

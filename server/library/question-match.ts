@@ -62,7 +62,7 @@ function sentences(text: string) {
   return (text.match(/[^。！？!?；;\n]+[。！？!?；;]?/gu) || []).map(part => part.trim()).filter(Boolean)
 }
 
-function oneMetric(text: string) {
+export function oneMetric(text: string) {
   const matches = metrics.filter(metric => metric.pattern.test(text))
   return matches.length === 1 ? matches[0] : undefined
 }

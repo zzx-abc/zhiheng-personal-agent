@@ -14,7 +14,7 @@ type Options={quotes?:(stocks:Instrument[])=>Promise<Snapshot[]>;clock?:()=>Date
 type Evidence={facts:string[];sourceLine:string;entries:{id:string;version:number}[]};
 type Passage={id:string;version:number;title:string;locator:string;body:string};
 
-function securities(text:string,s:Scope){
+export function securities(text:string,s:Scope){
  const lookup=new Map<string,Security>();
  for(const t of themeCatalog())for(const m of t.members)if(m.verified&&supportedSymbol(m.symbol))lookup.set(m.symbol,m);
  if(one("SELECT name FROM sqlite_master WHERE type='table' AND name='personal_watches'")){

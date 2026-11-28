@@ -69,8 +69,24 @@ export async function syncFeishu(){
   recordWsHealth({state:'failed',reconnectAttempts:0});
  }finally{starting=false;}
 }
+export function privateDeliveryReady(){
+ const config=connection();
+ return !!client&&!!config?.enabled&&config.generation===generation&&ws?.getConnectionStatus().state==='connected';
+}
+export async function sendFeishuText(chat:string,text:string,uuid:string){
+ if(!client)throw Error('飞书应用未连接');
+ const result=await client.im.message.create({params:{receive_id_type:'chat_id'},
+  data:{receive_id:chat,msg_type:'text',content:JSON.stringify({text}),uuid}});
+ return {code:typeof result.code==='number'?result.code:-1,messageId:result.data?.message_id};
+}
 export const feishuTransport:Transport={
- async send(chat,text,uuid){if(!client)throw Error('飞书应用未连接');const result=await client.im.message.create({params:{receive_id_type:'chat_id'},data:{receive_id:chat,msg_type:text.includes('知衡｜策略观察')?'interactive':'text',content:JSON.stringify(text.includes('知衡｜策略观察')?strategyCard(platformText(text)):{text:platformText(text)}),uuid}});return {code:typeof result.code==='number'?result.code:-1,messageId:result.data?.message_id};},
+ async send(chat,text,uuid){
+  if(!text.includes('知衡｜策略观察'))return sendFeishuText(chat,platformText(text),uuid);
+  if(!client)throw Error('飞书应用未连接');
+  const result=await client.im.message.create({params:{receive_id_type:'chat_id'},
+   data:{receive_id:chat,msg_type:'interactive',content:JSON.stringify(strategyCard(platformText(text))),uuid}});
+  return {code:typeof result.code==='number'?result.code:-1,messageId:result.data?.message_id};
+ },
  async download(messageId,key,type){if(!client)throw Error('飞书应用未连接');const resource=await client.im.messageResource.get({path:{message_id:messageId,file_key:key},params:{type:type==='image'?'image':'file'}});const stream=resource.getReadableStream();const parts:Buffer[]=[];let size=0;const timer=setTimeout(()=>stream.destroy(Error('附件下载超时')),20000);try{for await(const part of stream){const bytes=Buffer.from(part);size+=bytes.length;if(size>MAX_BYTES){stream.destroy();throw Error('附件超过15MB');}parts.push(bytes);}return Buffer.concat(parts);}finally{clearTimeout(timer);stream.destroy();}},
  async reply(messageId,text,uuid){if(!client)throw Error('飞书应用未连接');const card=text.includes('知衡｜策略观察')?strategyCard(platformText(text)):{config:{wide_screen_mode:true},header:{title:{tag:'plain_text',content:'知衡'}},elements:[{tag:'div',text:{tag:'plain_text',content:text}}]};const result=await client.im.message.reply({path:{message_id:messageId},data:{msg_type:'interactive',content:JSON.stringify(card),uuid}});return {code:typeof result.code==='number'?result.code:-1,messageId:result.data?.message_id};}
 };
