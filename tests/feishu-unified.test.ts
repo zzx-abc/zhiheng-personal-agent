@@ -238,10 +238,16 @@ test('ordinary accounting question sees no unrelated personal history even in sa
 test('private strategy drafts stay inactive until accepted; an actual fill is required for holding alerts',async(t)=>{
  t.mock.timers.enable({apis:['Date'],now:new Date('2026-11-13T07:30:00Z')});
  const rules={stock:{name:'样例甲',symbol:'sz000001'},peers:[{name:'样例乙',symbol:'sz000002'},{name:'样例丙',symbol:'sz000003'}],floor:10,zoneTop:10.5,repairLow:10.5,cap:11,stop:9,trimLow:12,trimHigh:13,target:14,timeLevel:11.5,percent:4};
+ const noModel=async()=>assert.fail('opening personal strategies should not call a model');
+ const empty=await handle(message('个人策略'),noModel);
+ assert.match(empty.value.text,/^个人策略[^\n]*根据市场生成草案/);assert.match(empty.value.text,/尚无策略/);
  const x=await handle(message('创建策略监控，合成测试。'),async()=>({rules,gap:''}));
  const key=x.value.text.match(/P-[a-f0-9]{8}/)?.[0];assert.ok(key);
  assert.equal(d.one<any>('SELECT state FROM personal_watches WHERE id=?',key).state,'draft');
- const status=await handle(message('我的策略'));assert.match(status.value.text,/草稿/);
+ const status=await handle(message('我的策略'),noModel);assert.match(status.value.text,/草稿/);
+ const list=await handle(message('查看个人策略。'),noModel);
+ assert.equal(list.value.text,status.value.text);assert.match(list.value.text,/^个人策略[^\n]*根据市场生成草案/);
+ assert.ok(list.value.text.includes(key));
  const denied=await handle(message('策略状态 '+key,'group'));assert.ok(!denied.value.text.includes('样例甲'));
  const active=await handle(message('启用 '+key+' 至 2026-12-31 账户资金 10000'));assert.match(active.value.text,/观察入场/);
  const bought=await handle(message('已买 '+key+' 2026-11-13 10.5 200股'));assert.match(bought.value.text,/跟踪已成交/);

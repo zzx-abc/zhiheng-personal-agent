@@ -54,11 +54,14 @@ function card(p:Plan){
 }
 export async function watchCommand(s:Scope,text:string,call:ModelCall):Promise<string|null>{
  const command=text.match(/^(删除策略|策略原文|策略状态|查看策略|启用|暂停|已买|已减仓|已清仓)\s+(P-[0-9a-f]{8})(?:\s+(.*))?$/i);
- const list=/^(我的策略|策略监控|我的策略监控|查看策略草稿)$/.test(text);
+ const list=/^(?:(?:打开|查看)?个人策略|我的策略|策略监控|我的策略监控|查看策略草稿)[。！!？?]?$/.test(text);
  const create=/^(创建|新建|按.{0,6}计划.{0,4}盯|帮我.{0,4}(创建|监控|盯))/.test(text)&&/策略|计划|监控/.test(text);
  if(!command&&!list&&!create)return null;
  requireScope(s,true);
- if(list){const rows=all<Plan>("SELECT * FROM personal_watches WHERE owner=? ORDER BY created_at DESC",owner(s));return (rows.map(card).join('\n\n')||'尚无策略。发送「创建策略监控」并附自己的条件。')+'\n也可发送「根据市场生成草案」。';}
+ if(list){
+  const rows=all<Plan>("SELECT * FROM personal_watches WHERE owner=? ORDER BY created_at DESC",owner(s));
+  return ['个人策略 · 发送「根据市场生成草案」',rows.map(card).join('\n\n')||'尚无策略。发送「创建策略监控」并附自己的条件。'].join('\n\n');
+ }
  if(!command){
   const schema=z.object({rules:rulesSchema.nullable(),gap:z.string().max(500)});
   const decoded=schema.parse(await call('把本人命令中的策略转为可核对的草稿JSON。仅支持：主股回落区、突破取消、尾盘确认范围（默认14:30至14:56，可收窄）内两根15分钟低点抬高且均高于各自日VWAP、两只同题材至少一红且另一只止跌、5%等资金上限和一次买入、固定失效线、区间减半、余仓目标和保本、买入后第三交易日收盘门槛。confirmFrom和confirmUntil为北京时间整数分钟，未提及时可省略。不得忽略其他条件或猜缺失数值。证券名称代码必须明确或给出待确认建议。返回 {rules:{stock:{name,symbol},peers:[同结构两项],floor,zoneTop,repairLow,cap,stop,trimLow,trimHigh,target,timeLevel,percent,confirmFrom,confirmUntil},gap:""}；不适配或不能确定时 rules:null 并用gap说明。',text,schema));

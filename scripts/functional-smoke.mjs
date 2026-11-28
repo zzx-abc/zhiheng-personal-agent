@@ -63,12 +63,51 @@ async function verifyLibrary(page){
  await page.setViewportSize({width:390,height:844});if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('OCR mobile overflow');await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:'关闭窗口',exact:true}).click();await page.reload();await page.getByRole('button',{name:'资料与想法',exact:true}).click();await expect(page.locator('.library-list')).toContainText('仅分析资料');await page.getByRole('button',{name:'关闭窗口',exact:true}).click();
 }
+async function openPersonalStrategy(page){
+ const entry=page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'个人策略',exact:true});
+ await expect(page.getByRole('button',{name:/^个人策略(?:\s|$)/})).toHaveCount(1);
+ await entry.click();
+ const panel=page.getByRole('dialog',{name:'个人策略',exact:true});
+ await expect(page).toHaveURL(/#strategy$/);
+ await expect(panel.getByRole('button',{name:'根据市场生成草案',exact:true})).toBeVisible();
+ return panel;
+}
+async function verifyStrategyEntry(page){
+ const viewport=page.viewportSize();
+ for(const width of [viewport.width,320,390]){
+  await page.setViewportSize({width,height:width===viewport.width?viewport.height:667});
+  await page.goto(base);
+  const entry=page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'个人策略',exact:true});
+  await expect(entry).toBeInViewport({ratio:1});
+  const box=await entry.boundingBox();
+  const x=Math.floor(box.x+box.width/2),y=Math.floor(box.y+box.height/2);
+  expect(await entry.evaluate((button,{x,y})=>button.contains(document.elementFromPoint(x,y)),{x,y})).toBe(true);
+  console.log('首页个人策略入口',width+'px',{x,y});
+  const panel=await openPersonalStrategy(page);
+  const generate=panel.getByRole('button',{name:'根据市场生成草案',exact:true});
+  await expect(generate).toBeInViewport({ratio:1});
+  await expect(generate).toBeDisabled();
+  await expect(panel).toContainText('飞书应用机器人');
+  await panel.getByRole('button',{name:'关闭窗口',exact:true}).click();
+  await expect(page).not.toHaveURL(/#strategy$/);
+ }
+ await page.goto(base+'/#strategy');
+ const direct=page.getByRole('dialog',{name:'个人策略',exact:true});
+ await expect(direct).toBeVisible();
+ await page.reload();
+ await expect(direct.getByRole('button',{name:'根据市场生成草案',exact:true})).toBeVisible();
+ await direct.getByRole('button',{name:'关闭窗口',exact:true}).click();
+ await expect(page).not.toHaveURL(/#strategy$/);
+ await page.reload();
+ await expect(page.getByRole('textbox',{name:'说说你的想法',exact:true})).toBeVisible();
+ await expect(direct).toHaveCount(0);
+ await page.setViewportSize(viewport);
+}
 async function verifyMarketDraft(page){
  const seed=mode=>execFileSync(process.execPath,['--import','tsx','scripts/qa-market-draft.ts',mode],{env:{...process.env,AGENT_DATA_DIR:data,AGENT_TEST_MODE:'1',MOONSHOT_API_KEY:''},encoding:'utf8',timeout:20000,stdio:['ignore','pipe','pipe']});
  seed('--prepare');
  await page.getByRole('button',{name:'回到今天',exact:true}).click();
- await page.getByRole('button',{name:/个人策略.*根据市场生成草案/}).click();
- const panel=page.getByRole('dialog',{name:'个人策略'});
+ const panel=await openPersonalStrategy(page);
  await panel.getByRole('button',{name:'根据市场生成草案',exact:true}).click();
  await expect(panel).toContainText('正在检查主题、行情和资料');
  const {watch,until}=JSON.parse(seed('--process'));
@@ -177,10 +216,7 @@ try{
  await page.getByRole('button',{name:'每周回顾',exact:true}).click();await expect(page.getByRole('dialog',{name:'每周回顾'})).toBeVisible();await page.getByRole('button',{name:'关闭窗口'}).click();
  await page.goto(base+'/#weekly');await expect(page.getByRole('dialog',{name:'每周回顾'})).toBeVisible();await page.getByRole('button',{name:'关闭窗口'}).click();await page.goto(base);await expect(page.getByLabel('说说你的想法')).toBeVisible();
  await verifyOfflineRecovery(page);
- await page.getByRole('button',{name:/个人策略.*根据市场生成草案/}).click();
- await expect(page.getByRole('dialog').getByRole('button',{name:'根据市场生成草案',exact:true})).toBeDisabled();
- await expect(page.getByRole('dialog')).toContainText('飞书应用机器人');
- await page.getByRole('button',{name:'关闭窗口',exact:true}).click();
+ await verifyStrategyEntry(page);
  await page.getByRole('button',{name:'每周回顾',exact:true}).first().click();
  await page.getByText('最近 7 天的个人策略',{exact:true}).click();
  await expect(page.getByRole('dialog')).toContainText('这个时段没有可回顾的个人策略记录');
@@ -197,6 +233,9 @@ try{
  await expect(page.getByLabel('说说你的想法')).toHaveValue('测试样例：正在输入的下一条草稿');
  await page.unroute('**/api/agent',holdPost);await page.getByLabel('说说你的想法').fill('');await page.reload();await page.locator('.fragment-card').filter({hasText:'测试样例：我担心订单质量，这不是交易规则。'}).getByRole('button').click();await expect(page.locator('.user-text').filter({hasText:'测试样例：我担心订单质量，这不是交易规则。'})).toBeVisible();
  // A new home capture must not inherit the currently open fragment or its topic.
+ const fragmentStrategy=await openPersonalStrategy(page);
+ await fragmentStrategy.getByRole('button',{name:'关闭窗口',exact:true}).click();
+ await expect(page.locator('.user-text').filter({hasText:'测试样例：我担心订单质量，这不是交易规则。'})).toBeVisible();
  await page.getByRole('button',{name:'回到今天',exact:true}).click();
  await expect(page.getByRole('button',{name:'找回当时的理由'})).toBeVisible();
  await expect(composer).toHaveAccessibleDescription(/找回你当时的原话/);
@@ -231,6 +270,9 @@ try{
  await expect(page.getByLabel('这件事的判断脉络')).toContainText('当前整理中未明确');
  await page.screenshot({path:'artifacts/decision-trace-mobile.png',fullPage:true});
  await page.setViewportSize({width:1440,height:1000});await page.getByRole('button',{name:'我的脉络',exact:true}).click();await expect(page.getByRole('heading',{name:'你的判断，有迹可循。'})).toBeVisible();await expect(page.locator('.memory-card').filter({hasText:'原来的依据'})).toBeVisible();await page.screenshot({path:'artifacts/redesign-memory-desktop.png',fullPage:true});
+ const memoryStrategy=await openPersonalStrategy(page);
+ await memoryStrategy.getByRole('button',{name:'关闭窗口',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'你的判断，有迹可循。'})).toBeVisible();
  await page.locator('.memory-card').filter({hasText:'原来的依据'}).click();await expect(page.getByRole('dialog')).toContainText('行业景气和订单兑现');await page.locator('.source-preview').click();await expect(page.getByRole('dialog',{name:'原始依据'})).toContainText('我原来关注它');await page.getByRole('button',{name:'关闭窗口'}).click();await page.getByRole('button',{name:'关闭窗口'}).click();
  await page.getByLabel('搜索记忆').fill('订单兑现');await expect(page.locator('.memory-card').first()).toBeVisible();await page.getByLabel('清空搜索').click();await page.getByRole('button',{name:'变化脉络',exact:true}).click();await expect(page.locator('.timeline')).toContainText('留下原来的依据');await page.getByRole('button',{name:'记忆卡片',exact:true}).click();
  await api({action:'memory',content:'测试样例：我必须一直持有到两个季度后',kind:'principle',topicId:topic});await page.getByRole('button',{name:'原则',exact:true}).click();await expect(page.locator('.memory-card').filter({hasText:'测试样例：我必须一直持有'})).toBeVisible();await page.locator('.memory-card').filter({hasText:'测试样例：我必须一直持有'}).click();await page.getByRole('button',{name:'纠正这条理解'}).click();await page.getByLabel('准确的理解应该是').fill('测试样例：两个季度只是验证节点，不是持有承诺。');await page.getByRole('button',{name:'保存纠正'}).click();await page.getByRole('button',{name:'全部',exact:true}).click();await expect(page.locator('.memory-card').filter({hasText:'两个季度只是验证节点'}).first()).toBeVisible();
