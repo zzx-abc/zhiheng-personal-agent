@@ -1,3 +1,4 @@
+import {readMarketProposal} from '../personal-watch/proposal-store';
 import {disclosureReplyCurrent} from '../disclosure-follow/chat';
 import {currentQuestionConnection,questionReceiptText,quotedQuestionEvidence,rememberQuestionReceipt} from '../library/question-receipt';
 import {decisionSourceVisible} from './decision-evidence';
@@ -69,6 +70,7 @@ export function feishuResult(run:Run){if(run.mode==='feishu_ingest'){
   const s=scopeFor(run.id),evidence=s&&quotedQuestionEvidence(s,saved.questionEvidenceParent);
   if(!evidence||evidence.match.sourceKey!==saved.evidenceFingerprint)return null;
  }
+ if(saved?.marketProposal){const s=scopeFor(run.id);if(!s||!readMarketProposal(s,saved.marketProposal))return null;}
  if(saved?.dilemmaOrigin){const s=scopeFor(run.id);if(!s||!followupStillCurrent(run,s,saved.dilemmaOrigin))return null;}if(saved?.watchReview||saved?.watchReviewChoices){const s=scopeFor(run.id);if(!s||!reviewReplyCurrent(s,saved))return null;}if(saved?.researchOrigin&&!one('SELECT 1 FROM research_items WHERE run_id=?',saved.researchOrigin))return null;if(saved)return saved;if(run.status==='failed'){const inbox=one<any>('SELECT * FROM feishu_inbox WHERE run_id=?',run.id);if(inbox)return {text:'上次收件处理被中断，不能确认所有步骤完成。请在资料库检查已保存内容；为避免重复修改，没有自动重做操作。',entryIds:[],messageId:inbox.message_id,sender:inbox.sender,chat:inbox.chat,generation:inbox.generation,scopeRunId:inbox.run_id};}return null;}if(run.mode==='library'){const job=one<{entry_id:string;version:number}>('SELECT * FROM library_jobs WHERE run_id=?',run.id);if(!job)return null;try{if(entry(job.entry_id).version!==job.version)return null;}catch{return null;}const source=one<any>("SELECT i.* FROM library_ingestions i JOIN library_submissions s ON s.ingestion_id=i.id WHERE s.entry_id=? AND i.channel='feishu' ORDER BY i.created_at DESC LIMIT 1",job.entry_id);let binding:string[]=[];try{binding=JSON.parse(source?.event_key||'null')||[];}catch{}const inbox=source&&binding.length>=3?one<any>('SELECT i.* FROM feishu_inbox i JOIN feishu_scopes s ON s.run_id=i.run_id WHERE s.app=? AND s.tenant=? AND s.message_id=? AND s.chat=? AND s.sender=?',binding[0],binding[1],source.message_id,source.conversation,source.sender):null;if(!inbox)return null;
  const scope=scopeFor(inbox.run_id);
  const match=scope&&profilePresent()&&scope.scene==='p2p'&&['succeeded','partial'].includes(run.status)?currentQuestionConnection(job.entry_id,scope):null;

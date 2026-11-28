@@ -3,6 +3,7 @@ import {dismissQuotedQuestion,questionReceiptRef,quotedQuestionEvidence} from '.
 import {dilemmaFollowup} from './dilemma-followup';
 import {routeWatchReview} from './watch-review-route';
 import {watchCommand} from '../personal-watch/service';
+import {describeProposalEvidence,generateMarketDraft} from '../personal-watch/proposal';
 import {correctAssociation,judgmentChat} from './judgment-chat';
 import {routeResearch} from '../goal-research/route';
 import {wantsEvidence} from '../observation/evidence-brief';
@@ -17,7 +18,7 @@ import {answerRecords} from '../library/answers';
 import {observationSummary,setObservationStatus} from '../observation/service';
 import {readPost} from './content';
 import {scopeFor,requireScope,profile,taskAllowed,eventBy,eventBySignal,mapped,candidates,previous,eventText,type Scope,type RadarEvent} from './unified-store';
-export type Routed=DisclosureReply & {text:string;entryIds:string[];events?:string[];checks?:string[];conversation?:boolean;watchReview?:string;watchReviewHash?:string;watchReviewChoices?:string[];watchNoteId?:number;questionEvidenceParent?:string;evidenceFingerprint?:string};
+export type Routed=DisclosureReply & {marketProposal?:string;text:string;entryIds:string[];events?:string[];checks?:string[];conversation?:boolean;watchReview?:string;watchReviewHash?:string;watchReviewChoices?:string[];watchNoteId?:number;questionEvidenceParent?:string;evidenceFingerprint?:string};
 const personal=/(我的|个人|之前保存|结合.{0,16}(资料|笔记|研报)|收藏|记下来|存下来|记录|暂停|停止)/;
 const save=/(记下来|存下来|收藏|保存|收录)/;
 function lookup(s:Scope,text:string,row:any){const explicit=[...text.matchAll(/\bE-(\d+)\b/gi)].map(x=>+x[1]);if(explicit.length)return [...new Set(explicit)].map(n=>eventBy(s,n)).filter((x):x is RadarEvent=>!!x);for(const parent of [row.parent,s.thread])if(parent){const result=mapped(s,parent);if(result.length)return result;}return [];}
@@ -33,6 +34,16 @@ export async function routeUnified(run:Run,row:any,callOverride?:ModelCall):Prom
  // Do not even call library target resolution before the scene decision.
  if(s.scene==='group'&&row.type!=='text'&&!(post&&!post.attachments.length&&!post.unsupported.length))return {text:'群里仅解释雷达信号；资料请发到知衡私聊。',entryIds:[]};
  if(s.scene==='p2p'&&(row.type==='text'||post&&!post.attachments.length&&!post.unsupported.length)){
+  if(/^根据市场生成草案[。！!？?]?$/.test(text)){
+   const proposal=await generateMarketDraft(s,run.id,callOverride||agentCall(run.id,AbortSignal.timeout(120000)));
+   return {text:proposal.text,entryIds:[],marketProposal:proposal.watchId||undefined};
+  }
+  const evidence=text.match(/^草案依据\s+(P-[0-9a-f]{8})$/i);
+  if(evidence){
+   const id=evidence[1];
+   const answer=describeProposalEvidence(s,id);
+   return {text:answer,entryIds:[],marketProposal:answer.startsWith('未找到')?undefined:id};
+  }
   const followed=routeDisclosureFollow(run,s,text,row.parent);
   if(followed)return followed;
  }

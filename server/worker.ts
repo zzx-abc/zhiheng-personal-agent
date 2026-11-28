@@ -1,3 +1,5 @@
+import {tickPaperTracking} from './personal-watch/replay';
+import {processMarketDraft} from './personal-watch/workspace';
 import {tickPersonalWatches} from './personal-watch/service';
 import {syncFeishu,feishuTransport,privateDeliveryReady,sendFeishuText} from './feishu/runtime';
 import {recoverDisclosureFollows,tickDisclosureFollows} from './disclosure-follow/service';
@@ -27,12 +29,13 @@ exec("UPDATE runs SET status='queued',phase='research_resume' WHERE mode='feishu
 let quitting=false;const lanes=new WorkerLanes();
 const pulse=setInterval(()=>beatWorker(),5000);pulse.unref();
 const stop=()=>{quitting=true;clearInterval(pulse);};process.on('SIGTERM',stop);process.on('SIGINT',stop);
-const dedicated=['feishu_ingest','library','weekly','observation'];
-async function execute(run:Run){const pulse=setInterval(()=>exec("UPDATE runs SET heartbeat=? WHERE id=? AND status='running'",now(),run.id),2000);try{if(run.mode==='feishu_ingest')await processFeishu(run,feishuTransport);else if(run.mode==='library')await processLibrary(run);else if(run.mode==='weekly')await processWeekly(run);else if(run.mode==='observation')await processObservation(run);else await processRun(run);}catch{exec("UPDATE runs SET status='failed',finished_at=?,error='后台作业未完成；原始输入已保留' WHERE id=? AND status='running'",now(),run.id);}finally{clearInterval(pulse);}}
+const dedicated=['feishu_ingest','library','weekly','observation','market_draft'];
+async function execute(run:Run){const pulse=setInterval(()=>exec("UPDATE runs SET heartbeat=? WHERE id=? AND status='running'",now(),run.id),2000);try{if(run.mode==='feishu_ingest')await processFeishu(run,feishuTransport);else if(run.mode==='library')await processLibrary(run);else if(run.mode==='weekly')await processWeekly(run);else if(run.mode==='observation')await processObservation(run);else if(run.mode==='market_draft')await processMarketDraft(run);else await processRun(run);}catch{exec("UPDATE runs SET status='failed',finished_at=?,error='后台作业未完成；原始输入已保留' WHERE id=? AND status='running'",now(),run.id);}finally{clearInterval(pulse);}}
 async function loop(){while(!quitting){
  exec("UPDATE runs SET status='failed',phase='interrupted',error='后台执行中断，已保留原始输入；未自动重试。',finished_at=? WHERE status='running' AND heartbeat<?",now(),new Date(Date.now()-30000).toISOString());
  recoverPendingUsage();recoverLibrary();tickWeekly();tickObservations();
  lanes.launch('connection',syncFeishu);
+ lanes.launch('paper-tracking',tickPaperTracking);
  lanes.launch('personal-watch',()=>tickPersonalWatches(feishuTransport.send!));
  lanes.launch('disclosure-follow',async()=>{await tickDisclosureFollows();});
  if(privateDeliveryReady())lanes.launch('disclosure-delivery',()=>deliverDisclosureNotice(sendFeishuText));

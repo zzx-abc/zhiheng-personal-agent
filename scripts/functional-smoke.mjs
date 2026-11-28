@@ -63,6 +63,39 @@ async function verifyLibrary(page){
  await page.setViewportSize({width:390,height:844});if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('OCR mobile overflow');await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:'关闭窗口',exact:true}).click();await page.reload();await page.getByRole('button',{name:'资料与想法',exact:true}).click();await expect(page.locator('.library-list')).toContainText('仅分析资料');await page.getByRole('button',{name:'关闭窗口',exact:true}).click();
 }
+async function verifyMarketDraft(page){
+ const seed=mode=>execFileSync(process.execPath,['--import','tsx','scripts/qa-market-draft.ts',mode],{env:{...process.env,AGENT_DATA_DIR:data,AGENT_TEST_MODE:'1',MOONSHOT_API_KEY:''},encoding:'utf8',timeout:20000,stdio:['ignore','pipe','pipe']});
+ seed('--prepare');
+ await page.getByRole('button',{name:'回到今天',exact:true}).click();
+ await page.getByRole('button',{name:/个人策略.*根据市场生成草案/}).click();
+ const panel=page.getByRole('dialog',{name:'个人策略'});
+ await panel.getByRole('button',{name:'根据市场生成草案',exact:true}).click();
+ await expect(panel).toContainText('正在检查主题、行情和资料');
+ const {watch,until}=JSON.parse(seed('--process'));
+ await panel.getByRole('button',{name:'核对新草案 →'}).click({timeout:10000});
+ await expect(panel.getByRole('heading',{name:'合成样例甲 · 待核对'})).toBeVisible();
+ await expect(panel.locator('.strategy-rules')).toContainText('14:45');
+ await panel.getByRole('button',{name:'关闭窗口'}).click();
+ await page.getByRole('button',{name:'每周回顾',exact:true}).first().click();
+ const weekly=page.getByRole('dialog',{name:'每周回顾'});
+ await weekly.getByText('最近 7 天的个人策略',{exact:true}).click();
+ const item=weekly.getByRole('article').filter({has:page.getByRole('heading',{name:'合成样例甲',exact:true})});
+ await expect(item).toContainText('草案尚未启用');
+ await item.getByText(/合成样例甲合成说明 · PDF 第 2 页/).click();
+ const cite=item.locator('details[open]').filter({hasText:'合成样例甲合成说明'});
+ await expect(cite.locator('blockquote')).toHaveText('合成资料原句：样例部件用于同一条产线。');
+ await expect(cite.getByRole('link')).toHaveAttribute('href','https://example.com/synthetic.pdf#page=2');
+ await item.getByRole('button',{name:'查看原始策略与证据 →'}).click();
+ await expect(panel.getByRole('heading',{name:'合成样例甲 · 待核对'})).toBeVisible();
+ await expect(panel.locator('.strategy-rules')).toContainText(watch);
+ await panel.getByLabel('入场截止交易日').fill(until);
+ await panel.getByRole('button',{name:'核对后启用'}).click();
+ await expect(panel.getByRole('heading',{name:'合成样例甲 · 观察中'})).toBeVisible();
+ await expect(panel).toContainText(/版本 V-[0-9a-f-]{36}/i);
+ await expect(panel.getByRole('button',{name:'启用本机模拟'})).toBeVisible();
+ await panel.getByRole('button',{name:'关闭窗口'}).click();
+ console.log('PASS isolated browser: market draft → weekly evidence/page 2 → original rules → confirmed version');
+}
 async function verifyObservations(page){
  await page.getByRole('button',{name:'回到今天',exact:true}).click();await page.getByLabel('说说你的想法').fill('请创建A股主线机会雷达，持续帮我观察A股未来2—4周可能形成的主线机会，有新变化再提醒。');await page.getByRole('button',{name:'发送',exact:true}).click();await expect(page.locator('.transcript')).toContainText('草稿');
  await page.getByRole('button',{name:'回到今天',exact:true}).click();await page.getByRole('button',{name:/持续观察.*让市场观察/}).click();const panel=page.locator('.observation-panel');await expect(panel).toContainText('非全市场');await panel.locator('.observation-select').first().click();await expect(panel).toContainText('运行到期');await panel.getByRole('button',{name:'启用观察',exact:true}).click();await expect(panel.getByRole('button',{name:'暂停观察',exact:true})).toBeVisible();await panel.getByRole('button',{name:'现在检查一次',exact:true}).click();await expect(panel).toContainText('排队中');
@@ -144,6 +177,14 @@ try{
  await page.getByRole('button',{name:'每周回顾',exact:true}).click();await expect(page.getByRole('dialog',{name:'每周回顾'})).toBeVisible();await page.getByRole('button',{name:'关闭窗口'}).click();
  await page.goto(base+'/#weekly');await expect(page.getByRole('dialog',{name:'每周回顾'})).toBeVisible();await page.getByRole('button',{name:'关闭窗口'}).click();await page.goto(base);await expect(page.getByLabel('说说你的想法')).toBeVisible();
  await verifyOfflineRecovery(page);
+ await page.getByRole('button',{name:/个人策略.*根据市场生成草案/}).click();
+ await expect(page.getByRole('dialog').getByRole('button',{name:'根据市场生成草案',exact:true})).toBeDisabled();
+ await expect(page.getByRole('dialog')).toContainText('飞书应用机器人');
+ await page.getByRole('button',{name:'关闭窗口',exact:true}).click();
+ await page.getByRole('button',{name:'每周回顾',exact:true}).first().click();
+ await page.getByText('最近 7 天的个人策略',{exact:true}).click();
+ await expect(page.getByRole('dialog')).toContainText('这个时段没有可回顾的个人策略记录');
+ await page.getByRole('button',{name:'关闭窗口',exact:true}).click();
  await page.setViewportSize({width:390,height:844});await page.screenshot({path:'artifacts/redesign-home-mobile.png',fullPage:true});if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Mobile overflow');
  // Delay a successful POST: a user typing the next draft must not lose it.
  let releasePost,postStored;const stored=new Promise(resolve=>postStored=resolve),release=new Promise(resolve=>releasePost=resolve);
@@ -246,5 +287,5 @@ try{
  if(!(await(await fetch(base+'/api/agent')).json()).records.some(r=>r.id===first.id))throw Error('Deleting review deleted investment original');
  const exported=await(await fetch(base+'/api/export')).json();if(!exported.records.length||!exported.memory_cards||!exported.record_context?.length||!exported.record_tags?.length||!exported.link_feedback?.length||JSON.stringify(exported).includes('apiKey'))throw Error('Export failed');const security=await fetch(base+'/api/agent',{method:'POST',headers:{Origin:'https://evil.example','Content-Type':'application/json'},body:JSON.stringify({action:'topic',title:'not allowed'})});if(security.ok)throw Error('Cross-site mutation allowed');
  await page.getByRole('button',{name:'我的脉络',exact:true}).click();await page.getByRole('button',{name:'原文',exact:true}).click();await page.locator('.memory-card').first().click();await page.getByRole('button',{name:'删除关联原文与记忆'}).click();await page.getByRole('button',{name:'确认删除原文及记忆'}).click();
- await page.setViewportSize({width:390,height:844});if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Memory mobile overflow');await page.screenshot({path:'artifacts/redesign-memory-mobile.png',fullPage:true});await verifyContinuity(page);await verifyNotifications(page);await verifyObservations(page);await verifyThemeRadar(page);await verifyLibrary(page);if(errors.length)throw Error(errors.join('\n'));console.log('PASS theme radar configuration/ten core objects/partial data/versions/mobile; personal records capture/correction/search/delete/export/retention/mobile; weekly schedule, report sources/correction/versions/export/delete; complete redesign: capture, reopen, no-key failure, cards/search/timeline, source, correction, tasks, usage, export, deletion, security and mobile layout');
+ await page.setViewportSize({width:390,height:844});if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Memory mobile overflow');await page.screenshot({path:'artifacts/redesign-memory-mobile.png',fullPage:true});await verifyContinuity(page);await verifyNotifications(page);await verifyObservations(page);await verifyThemeRadar(page);await verifyLibrary(page);await verifyMarketDraft(page);if(errors.length)throw Error(errors.join('\n'));console.log('PASS theme radar configuration/ten core objects/partial data/versions/mobile; personal records capture/correction/search/delete/export/retention/mobile; weekly schedule, report sources/correction/versions/export/delete; complete redesign: capture, reopen, no-key failure, cards/search/timeline, source, correction, tasks, usage, export, deletion, security and mobile layout');
 }finally{if(browser)await browser.close();server.kill('SIGTERM');await new Promise(r=>setTimeout(r,1000));if(server.exitCode===null)server.kill('SIGKILL');rmSync(data,{recursive:true,force:true})}
