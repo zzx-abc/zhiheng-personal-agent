@@ -18,6 +18,32 @@ async function verifyOfflineRecovery(page){
 }
 async function verifyLibrary(page){
  await page.getByRole('button',{name:'资料与想法',exact:true}).click();const panel=page.locator('.library-panel');
+ // Isolated, labelled records exercise the ordinary material-detail UI without a paid model.
+ const oldQuestion='我想核实北方华创2024年前三季度营业收入是否增长？';
+ const material='合成测试样本。2024年前三季度，北方华创营业收入达到10亿元，同比增长12%，归母净利润达到2亿元。';
+ const prepare=`import {capture} from './server/store';import {exec} from './server/db';const q=capture(process.env.ZH_QA_QUESTION,null);exec("UPDATE records SET created_at='2024-01-01T01:00:00Z' WHERE id=?",q);`;
+ const childEnv={...process.env,AGENT_DATA_DIR:data,AGENT_TEST_MODE:'1',MOONSHOT_API_KEY:'',ZH_QA_QUESTION:oldQuestion};
+ execFileSync(process.execPath,['--import','tsx','-e',prepare],{env:childEnv,stdio:'pipe'});
+ await panel.getByLabel('记录原文',{exact:true}).fill(material);
+ await panel.getByLabel('保存方式',{exact:true}).selectOption('collect');
+ await panel.getByRole('button',{name:'保存并整理',exact:true}).click();
+ await expect(panel.locator('.library-detail h3')).toContainText('合成测试样本');
+ const processText=`import {one,exec} from './server/db';import {processLibrary} from './server/library/processor';(async()=>{const r=one("SELECT r.* FROM runs r JOIN library_jobs j ON j.run_id=r.id JOIN library_entries e ON e.id=j.entry_id WHERE e.title LIKE '合成测试样本%'");if(!r)throw Error('Missing QA document');exec("UPDATE runs SET status='running' WHERE id=?",r.id);await processLibrary(r,async()=>({items:[]}))})().catch(()=>process.exit(1))`;
+ execFileSync(process.execPath,['--import','tsx','-e',processText],{env:childEnv,stdio:'pipe',timeout:20000});
+ const connection=panel.getByRole('article',{name:'这份资料回应的旧问题'});
+ await expect(connection).toContainText(oldQuestion,{timeout:12000});
+ await expect(connection.locator('blockquote')).toContainText('同比增长12%');
+ await expect(connection.locator('blockquote')).not.toContainText('净利润');
+ await connection.getByText('查看这段原文',{exact:true}).click();
+ await expect(connection.locator('pre')).toContainText('归母净利润达到2亿元');
+ await connection.getByRole('button',{name:'不是这个问题'}).click();await expect(connection).toHaveCount(0);
+ const snapshot=await(await fetch(base+'/api/agent')).json();
+ const original=snapshot.records.find(row=>row.content===oldQuestion);
+ const revision='合成测试：我后来改为核对下一期。';
+ await api({action:'correct_card',id:'raw:'+original.id+':0',content:revision});
+ const corrected=await(await fetch(base+'/api/agent')).json();
+ const change=corrected.records.find(row=>row.kind==='correction'&&row.content===revision);
+ if(change?.parent_id!==original.id||change.fragment_id!==original.fragment_id)throw Error('原问题的纠正没有接回对应片段');
  await panel.getByLabel('记录原文',{exact:true}).fill('测试样例：我怀疑需求改善的证据不够，代码600001需要核实。');await panel.getByLabel('保存方式',{exact:true}).selectOption('note');await panel.getByLabel('收藏说明',{exact:true}).fill('测试样例：保存疑问，不代表看多。');await panel.getByRole('button',{name:'保存并整理',exact:true}).click();await expect(panel.locator('.library-detail')).toContainText('原文：已保存');
  await panel.getByLabel('记录批注',{exact:true}).fill('测试样例：我只是学习库存方法，不是看好行业。');await panel.getByLabel('这是纠正：旧批注转为历史，后续以这次表达为准',{exact:true}).check();await panel.getByRole('button',{name:'保存批注',exact:true}).click();await expect(panel.locator('.library-detail')).toContainText('v2');
  await panel.getByLabel('找回资料',{exact:true}).fill('库存方法');await panel.getByRole('button',{name:'搜索',exact:true}).click();await expect(panel.locator('.library-list')).toContainText('库存方法');

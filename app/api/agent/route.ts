@@ -73,7 +73,13 @@ export async function POST(req:NextRequest){try{guard(req);
  case 'weekly_delete':deleteWeeklyReview(a.id);break;
  case 'tag_correct':correctTag(a.id,a.label);break;
  case 'link_feedback':result={sourceId:applyLinkFeedback(a.id,a.decision,a.note)};syncCards();break;
- case 'correct_card':transaction(()=>{const card=one<MemoryCard>('SELECT * FROM memory_cards WHERE id=?',a.id);if(!card)throw Error('记忆卡片已不存在');const source=addRecord(a.content,card.topic_id,'correction');const at=now();exec('INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?)',id(),card.topic_id,'correction',a.content,'active',source,a.content,at,at,null);if(card.id.startsWith('memory:'))exec("UPDATE memories SET status='withdrawn',updated_at=? WHERE id=?",at,card.id.slice(7));bump();invalidateGenerated(card.topic_id);});syncCards();break;
+ case 'correct_card':transaction(()=>{const card=one<MemoryCard>('SELECT * FROM memory_cards WHERE id=?',a.id);if(!card)throw Error('记忆卡片已不存在');const source=addRecord(a.content,card.topic_id,'correction');
+  const originals=JSON.parse(card.source_ids) as string[];
+  if(card.origin==='original'&&originals.length===1){
+   const parent=one<{id:string;root_id:string|null}>(`SELECT r.id,c.root_id FROM records r LEFT JOIN record_context c ON c.record_id=r.id WHERE r.id=? AND r.role='user'`,originals[0]);
+   if(parent)exec('INSERT INTO record_context VALUES(?,?,?)',source,parent.id,parent.root_id||parent.id);
+  }
+  const at=now();exec('INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?)',id(),card.topic_id,'correction',a.content,'active',source,a.content,at,at,null);if(card.id.startsWith('memory:'))exec("UPDATE memories SET status='withdrawn',updated_at=? WHERE id=?",at,card.id.slice(7));bump();invalidateGenerated(card.topic_id);});syncCards();break;
  case 'topic':result={id:createTopic(a.title,a.question)};break;
  case 'topic_edit':transaction(()=>{if(!one('SELECT id FROM topics WHERE id=?',a.id))throw Error('关注不存在');exec('UPDATE topics SET title=?,question=?,updated_at=? WHERE id=?',a.title,a.question,now(),a.id);addRecord('纠正关注：'+a.title+'。'+a.question,a.id,'correction');bump();invalidateGenerated(a.id);});break;
  case 'topic_status':setTopicStatus(a.id,a.status);break;
