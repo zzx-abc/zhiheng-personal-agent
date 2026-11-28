@@ -65,3 +65,64 @@ test('missing peer, invented ticker, stale snapshot or unknown source cannot bec
  assert.match((await pr.generateMarketDraft(s,run(),bogus,options)).text,/理由尚未/);
  assert.equal(count(),before);
 });
+
+test('a personal hypothesis and an explicit amount can produce a draft without a radar check',async()=>{
+ const {s,source}=setup();
+ d.exec('DELETE FROM observation_checks WHERE run_id=?',source);
+ const input={text:'我想看样例甲的回落修复，资金最多3%'};
+ const limit={field:'percent',value:3,quote:'资金最多3%'};
+ const personalDesign={...design,reasons:design.reasons.map((r,i)=>({...r,sourceIds:i?['Q1','P1']:['P1','Q1','Q2','Q3','M1']}))};
+ const pools=()=>[{id:'demo',name:'合成主题',scope:'三只可比',stocks:universe.map(st=>({...st,relative3:null,relative5:null,role:'core',segments:['合成产品'],sources:[]}))}];
+ const userOptions={...options,pools};
+ let calls=0;
+ const model:ModelCall=async(system,payload)=>{
+  calls++;
+  if(system.includes('你在依据本人原话')){
+   assert.equal(JSON.parse(payload).P1,input.text);
+   return {...choice,constraints:[limit]};
+  }
+  const {sources,constraints}=JSON.parse(payload);
+  assert.equal(sources[0].text,input.text);
+  assert.deepEqual(constraints,[limit]);assert.ok(sources.some((v:{id:string})=>v.id==='Q3'));
+  return personalDesign;
+ };
+ const runId=run(),answer=await pr.generatePersonalDraft(s,runId,input,model,userOptions);
+ assert.ok(answer.watchId,answer.text);
+ const saved=pr.readMarketProposal(s,answer.watchId)!;
+ assert.equal(saved.origin,'personal');assert.equal(saved.checkRef,'P1');
+ assert.deepEqual(saved.constraints,[limit]);assert.deepEqual(saved.rules,rules);
+ assert.equal(saved.sources[0].kind,'personal');assert.ok(saved.sources.every(src=>src.kind!=='radar'));
+ assert.equal((await pr.generatePersonalDraft(s,runId,input,model,userOptions)).watchId,answer.watchId);
+ assert.equal(calls,2);assert.equal(pr.readMarketProposal({...s,chat:'oc_other'},answer.watchId),null);
+ const discard:ModelCall=async system=>system.includes('你在依据本人原话')?{...choice,constraints:[limit]}:
+  {...personalDesign,params:{...rules,percent:6}};
+ assert.match((await pr.generatePersonalDraft(s,run(),input,discard,userOptions)).text,/没有沿用本人原话/);
+ const forgotten:ModelCall=async system=>system.includes('你在依据本人原话')?{...choice,constraints:[]}:personalDesign;
+ const guarded=await pr.generatePersonalDraft(s,run(),input,forgotten,userOptions);
+ assert.deepEqual(pr.readMarketProposal(s,guarded.watchId!)?.constraints,[limit]);
+ const history=await pr.generatePersonalDraft(s,run(),{text:'上次首笔仓位最多2%，昨天跌了3%，今天我想看样例甲回落修复。'},forgotten,userOptions);
+ assert.deepEqual(pr.readMarketProposal(s,history.watchId!)?.constraints,[]);
+ const swapped:ModelCall=async()=>({pick:{...choice.pick,main:peers[0].symbol,peers:[stock.symbol,peers[1].symbol]},constraints:[],gap:''});
+ assert.match((await pr.generatePersonalDraft(s,run(),{text:'主股样例甲，参照样例乙、样例丙'},swapped,userOptions)).text,/主股与本人明确指定/);
+});
+
+test('record correction and deletion invalidate personal proposals through reads, activation and weekly evidence',async()=>{
+ const {s}=setup();
+ const store=await import('../server/store'),weekly=await import('../server/personal-watch/weekly');
+ const record=store.capture('样例甲回落观察，参照样例乙和样例丙。',null);
+ const personalDesign={...design,reasons:design.reasons.map((r,i)=>({...r,sourceIds:i?['Q1','P1']:['P1','Q1','Q2','Q3']}))};
+ const opts={...options,pools:()=>[{id:'demo',name:'合成组合',scope:'本人指定',stocks:universe.map(st=>({...st,relative3:null,relative5:null,role:'本人点名',segments:[],sources:[]}))}],material:async()=>null};
+ const model:ModelCall=async system=>system.includes('你在依据本人原话')?{...choice,constraints:[]}:personalDesign;
+ const sourceInput={recordId:record,text:'尾盘修复再观察。'};
+ const a=await pr.generatePersonalDraft(s,run(),sourceInput,model,opts);
+ assert.ok(a.watchId,a.text);
+ const source=pr.readMarketProposal(s,a.watchId)!.sources[0];assert.equal(source.recordId,record);assert.match(source.text,/尾盘修复/);
+ const memory=d.id();d.exec("INSERT INTO memories VALUES(?,NULL,'view','合成原话已撤回','withdrawn',?,?,?,?,NULL)",memory,record,'合成来源',d.now(),d.now());
+ assert.equal(pr.readMarketProposal(s,a.watchId),null);
+ assert.doesNotMatch(await svc.watchCommand(s,'启用 '+a.watchId+' 至 2026-12-01',model)||'',/观察入场/);
+ assert.ok(weekly.weeklyStrategies(s,'2020-01-01','2027-01-01').every(row=>row.id!==a.watchId));
+ d.exec('DELETE FROM memories WHERE id=?',memory);
+ d.exec('DELETE FROM records WHERE id=?',record);
+ const tombstone=JSON.parse(d.one<{body:string}>('SELECT body FROM personal_watch_proposals WHERE watch_id=?',a.watchId)!.body);
+ assert.equal(tombstone.withdrawn,1);assert.equal(tombstone.sources,undefined);
+});

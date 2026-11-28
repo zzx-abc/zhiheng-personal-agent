@@ -2,6 +2,7 @@ import {chinaDate,fetchMarketData,type MarketSummary} from '../market-data';
 import {localParts,tradingDay,previousSessions,marketPhase} from '../observation/calendar';
 import {fetchPage,htmlText} from '../library/web';
 import {pdfText} from '../library/parse';
+import {readDisclosurePdf} from '../disclosure-follow/source';
 import type {ThemeReport,StockView,ThemeView} from '../observation/theme-types';
 import type {Check} from '../feishu/radar-checks';
 import type {ProposalSource} from './proposal-store';
@@ -40,11 +41,14 @@ export function quoteSource(st:Candidate,i:number,rows:MarketSummary[],at:Date):
   text:`快照价 ${q.price} 元，昨收 ${q.previousClose} 元，当日低高 ${q.low}–${q.high} 元；完整区间 ${h.start} 至 ${h.end}，${h.intervals} 个收盘间隔前复权涨跌 ${h.returnPercent}%。`};
 }
 export async function readMaterial(stock:Candidate,i:number,signal:AbortSignal):Promise<ProposalSource|null>{
+ if(!stock.sources.length)return null;
  const descriptors=stock.sources[0].claim.match(/[A-Z]{2,8}|[\p{Script=Han}]{2,6}(?=业务|产品|项目)/gu)||[];
  const terms=[...stock.segments,...descriptors].filter(s=>s.length>=2);
  for(const source of stock.sources.slice(0,2)){
   try{
-   const page=await fetchPage(source.url,signal);
+   const officialPdf=source.type==='disclosure'&&source.url.startsWith('https://static.cninfo.com.cn/finalpage/');
+   const page=officialPdf?{bytes:await readDisclosurePdf(source.url,signal),mime:'application/pdf',finalUrl:source.url,
+    fetchedAt:new Date().toISOString()}:await fetchPage(source.url,signal);
    const passages=page.mime==='application/pdf'?(await pdfText(page.bytes,signal)).pages.map(p=>({loc:'PDF 第 '+p.page+' 页',text:p.text,fragment:'#page='+p.page})):
     page.mime==='text/html'?htmlText(page.bytes.toString('utf8'),page.finalUrl).paragraphs.map((text,j)=>({loc:'网页第 '+(j+1)+' 段',text,fragment:''})): [];
    for(const p of passages){

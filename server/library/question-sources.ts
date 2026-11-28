@@ -28,7 +28,8 @@ function visibleEntry(key:string,s?:Scope){
 const activeEntry=`e.owner='local' AND e.status='active' AND e.retention='library'
  AND NOT EXISTS(SELECT 1 FROM library_annotations a WHERE a.entry_id=e.id AND a.status='active' AND a.kind='correction')`;
 
-function recordQuestions(before:string,s?:Scope){
+export function authoredRecords(s?:Scope,options:{before?:string;recordId?:string}={}){
+ const {before,recordId}=options;
  const turns=hasTable('judgment_turns');
  const corrected=hasTable('judgment_corrections')?' AND NOT EXISTS(SELECT 1 FROM judgment_corrections j WHERE j.record_id=r.id)':'';
  const local=`(r.run_id IS NULL AND EXISTS(SELECT 1 FROM record_context c WHERE c.record_id=r.id)
@@ -40,17 +41,17 @@ function recordQuestions(before:string,s?:Scope){
    AND x.status='succeeded' AND i.sender=h.sender AND i.chat=h.chat AND i.message_id=h.message_id AND i.generation=h.generation
    AND i.content!='{}')`:'';
  return all<QuestionRow>(`SELECT r.id,r.content AS text,r.created_at AS createdAt FROM records r
-  WHERE r.role='user' AND r.kind IN ('message','note') AND r.created_at<? AND length(r.content) BETWEEN 2 AND 4000
+  WHERE r.role='user' AND r.kind IN ('message','note') AND (? IS NULL OR r.created_at<?) AND (? IS NULL OR r.id=?) AND length(r.content) BETWEEN 2 AND 4000
   AND (${local}${dm}) ${corrected}
   AND NOT EXISTS(SELECT 1 FROM memories m WHERE m.source_id=r.id AND m.status='withdrawn')
   AND NOT EXISTS(SELECT 1 FROM topics t WHERE t.id=r.topic_id AND t.status!='active')
   AND NOT EXISTS(SELECT 1 FROM records changed WHERE changed.kind='correction' AND changed.role='user'
     AND changed.created_at>=r.created_at AND EXISTS(
      SELECT 1 FROM record_context c WHERE c.record_id=changed.id AND c.parent_id=r.id))
-  ORDER BY r.created_at DESC,r.rowid DESC LIMIT 150`,before,...(s&&turns?[s.app,s.tenant,s.sender,s.chat,s.generation]:[]));
+  ORDER BY r.created_at DESC,r.rowid DESC LIMIT 150`,before??null,before??null,recordId??null,recordId??null,...(s&&turns?[s.app,s.tenant,s.sender,s.chat,s.generation]:[]));
 }
 
-function authoredPrefix(text:string){
+export function authoredPrefix(text:string){
  // An attributed block may span lines or paragraphs. A first-person sentence inside it belongs to the quoted speaker.
  const header=/(?:^|(?<=[。！？!?；;\n]))\s*(?:[【「]?)(?:(?:我(?:来|先)?|帮我|群里)?(?:转发|转述|转贴|转帖|转载|摘录|摘抄|粘贴)(?:自|一|的|下|内容|原文|这|群|文章|新闻|研报|材料|[：:，,。\n]|$)|(?:以下|下面|后面)(?:是|为)?(?:我)?(?:转发|摘录|引用|转载|复制|粘贴|附上|来自|是|为)?(?:的|自)?(?:群聊|原文|文章|材料|研报|作者|群友|他人|别人的)|(?:原文|作者原话|群友原话|文章摘录|材料原文|研报摘录|转载内容)[：:])/;
  const offset=text.search(header);
@@ -122,7 +123,7 @@ export function readQuestionSources(entryId:string,scope?:Scope):Result|null{
  const chunks=all<{id:string;locator:string;body:string}>('SELECT id,locator,body FROM library_chunks WHERE asset_id=? ORDER BY ordinal LIMIT 64',e.asset_id);
  if(!chunks.length)return null;
  const names=visibleNames(scope);
- const questions=[...recordQuestions(e.createdAt,scope),...submissionQuestions(e.createdAt,scope)]
+ const questions=[...authoredRecords(scope,{before:e.createdAt}),...submissionQuestions(e.createdAt,scope)]
   .map(q=>({...q,text:authoredPrefix(q.text)}))
   .sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(q=>({...q,subjects:names.filter(name=>q.text.includes(name))}))
   .filter(q=>q.subjects.length).slice(0,150);

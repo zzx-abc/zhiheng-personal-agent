@@ -1,6 +1,7 @@
 import {db,one,all,exec,now,transaction} from '../db';
 import {requireScope,type Scope} from '../feishu/unified-store';
 import {localParts} from '../observation/calendar';
+import {marketProposalValid} from './proposal-store';
 import {rulesSchema} from './rules';
 
 db.exec(`CREATE TABLE IF NOT EXISTS personal_watch_feedback(
@@ -44,7 +45,7 @@ function eventSource(row:Audit){
 }
 const states:Record<string,string>={draft:'草稿',active:'观察入场',expired:'已到期',holding:'持仓跟踪中',paused:'已暂停',ended:'已结束'};
 function review(s:Scope,id:string,sources:boolean){
- const p=planFor(s,id);if(!p)return null;
+ const p=planFor(s,id);if(!p||!marketProposalValid(s,id))return null;
  const rules=rulesSchema.safeParse(JSON.parse(p.rules)),r=rules.success?rules.data:null;
  const events=all<Audit>('SELECT key,detail,status FROM personal_watch_events WHERE watch=? ORDER BY rowid',id).map(eventSource);
  const trades=all<Trade>("SELECT kind,at,detail FROM personal_watch_log WHERE watch=? AND kind IN ('已买','已减仓','已清仓') ORDER BY rowid",id);

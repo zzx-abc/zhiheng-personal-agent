@@ -112,3 +112,39 @@ test('a forwarded text used for both the asset and instruction never becomes its
  assert.ok(rows.some(q=>q.id===webPurpose)&&rows.some(q=>q.id==='submission:'+separate.ing));
  assert.equal(rows.find(q=>q.id===combined)?.text,'我在等江丰电子的回款。');
 });
+
+test('personal strategy keeps the selected text and supplement distinct, rechecks old records outside the list and rejects later corrections',async()=>{
+ const inputs=await import('../server/personal-watch/personal-input');
+ const key=question('合成原话，观察回落后的修复。');
+ const other=question('合成的另一私聊原话',{...s,chat:'oc_other'});
+ const forwarded=question('转发研报：我认为该股能修复。');
+ assert.ok(!inputs.listPersonalInputs(s).some(r=>r.id===forwarded));
+ assert.throws(()=>inputs.resolvePersonalInput(s,{recordId:forwarded},d.id()));
+ const source=inputs.resolvePersonalInput(s,{recordId:key,text:'这次也要看尾盘。'},d.id());
+ assert.match(source.text,/合成原话，观察回落后的修复。\n\n本次补充/);
+ assert.match(source.text,/这次也要看尾盘。$/);
+ assert.equal(source.asOf,then);
+ assert.ok(!inputs.listPersonalInputs(s).some(r=>r.id===other));
+ assert.throws(()=>inputs.resolvePersonalInput(s,{recordId:other},d.id()));
+ for(let i=0;i<151;i++)question('合成新记录 '+i);
+ assert.ok(!inputs.listPersonalInputs(s).some(r=>r.id===key));
+ assert.ok(inputs.personalInputValid(s,source));
+ d.exec('UPDATE records SET content=? WHERE id=?','合成的修订后原话',key);
+ assert.ok(!inputs.personalInputValid(s,source));
+ d.exec('DELETE FROM records WHERE id=?',key);
+ assert.throws(()=>inputs.resolvePersonalInput(s,{recordId:key},d.id()));
+});
+
+test('a personal candidate pool follows one named issuer, an explicit trio, or a named theme with no radar run',async()=>{
+ const {personalPools}=await import('../server/personal-watch/personal-candidates');
+ const pools=await personalPools('合成想法：我想看江丰电子的尾盘修复。',s);
+ assert.ok(pools.length>0);
+ assert.ok(pools.every(p=>p.stocks.some(st=>st.symbol==='sz300666')));
+ assert.ok(pools[0].stocks.every(st=>st.relative3===null&&st.sources.length>0));
+ const specified=await personalPools('合成想法：主股江丰电子，参照安集科技和鼎龙股份。',s);
+ assert.equal(specified.length,1);
+ assert.equal(specified[0].id,'personal-selection');
+ assert.deepEqual(specified[0].stocks.map(st=>st.name).sort(),['江丰电子','安集科技','鼎龙股份'].sort());
+ assert.ok((await personalPools('合成想法：观察半导体国产替代。',s)).length);
+ assert.deepEqual(await personalPools('合成想法：想观察一个尚未确定的方向。',s),[]);
+});

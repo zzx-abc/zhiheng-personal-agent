@@ -60,7 +60,7 @@ export async function watchCommand(s:Scope,text:string,call:ModelCall):Promise<s
  requireScope(s,true);
  if(list){
   const rows=all<Plan>("SELECT * FROM personal_watches WHERE owner=? ORDER BY created_at DESC",owner(s));
-  return ['个人策略 · 发送「根据市场生成草案」',rows.map(card).join('\n\n')||'尚无策略。发送「创建策略监控」并附自己的条件。'].join('\n\n');
+  return ['个人策略 · 发送「根据市场生成草案」，或「根据我的想法生成草案」并附上想法',rows.map(card).join('\n\n')||'尚无策略。发送「创建策略监控」并附自己的条件。'].join('\n\n');
  }
  if(!command){
   const schema=z.object({rules:rulesSchema.nullable(),gap:z.string().max(500)});

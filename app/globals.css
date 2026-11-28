@@ -45,3 +45,10 @@
 .strategy-action { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin: .8rem 0; }
 .strategy-handoff textarea { width: 100%; }
 .strategy-panel small, .strategy-weekly small { overflow-wrap: anywhere; }
+
+.strategy-paths { gap: .65rem; }
+.personal-idea-form { display: grid; gap: .65rem; padding: 1rem; margin: .75rem 0; border: 1px solid var(--line); border-radius: 12px; }
+.personal-idea-form button { justify-self: start; }
+.personal-idea-form textarea, .personal-idea-form select { width: 100%; min-width: 0; padding: .6rem; color: var(--ink); background: var(--white); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.personal-idea-history { min-width: 0; }
+.personal-idea-history blockquote, .personal-idea-origin blockquote { margin: .4rem 0; border-left: 2px solid var(--sage); padding-left: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; }

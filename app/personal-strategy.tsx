@@ -1,11 +1,12 @@
 'use client';
-import {useCallback,useEffect,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import type {signalEvidence,strategyDetail,strategyWorkspace} from '../server/personal-watch/workspace';
 import type {weeklyStrategies} from '../server/personal-watch/weekly';
+import type {personalDraftStatus} from '../server/personal-draft-jobs';
 import type {MarketProposal} from '../server/personal-watch/proposal-store';
 import {apiFetch} from './network';
 type Detail=Awaited<ReturnType<typeof strategyDetail>>;
-type Summary=ReturnType<typeof strategyWorkspace>;
+type Summary=ReturnType<typeof strategyWorkspace>&{personalJob:ReturnType<typeof personalDraftStatus>};
 type Weekly=ReturnType<typeof weeklyStrategies>;
 const fmt=(date:string)=>new Date(date).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
 const labels:Record<string,string>={active:'观察中',draft:'待核对',holding:'持仓跟踪',paused:'已暂停',expired:'已到期',ended:'已结束'};
@@ -13,6 +14,9 @@ async function request<T>(query='',body?:unknown):Promise<T>{
  const res=await apiFetch('/api/personal-strategy'+query,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}:{cache:'no-store'});
  const json=await res.json();if(!res.ok)throw Error(json.error||'操作未完成。');return json as T;
 }
+type PersonalIdea={id:string;text:string;createdAt:string};
+type IdeaInput={text?:string;recordId?:string};
+const pendingJob=(job:{status:string}|null|undefined)=>job?.status==='queued'||job?.status==='running';
 const message=(e:unknown)=>e instanceof Error?e.message:'读取失败。';
 function Sources({sources,selected}:{sources:MarketProposal['sources'];selected?:string[]}){
  return <div className="strategy-sources">{sources.filter(x=>!selected||selected.includes(x.id)).map(src=><details key={src.id}><summary>{src.title} · {src.kind==='material'?'读取于 ':''}{fmt(src.asOf)}</summary><blockquote>{src.text}</blockquote>{src.url&&<a href={src.url} target="_blank" rel="noreferrer">打开提供方来源 ↗</a>}</details>)}</div>;
@@ -44,24 +48,99 @@ function SimHandoff({detail,signal,onChange}:{detail:Detail;signal:Detail['signa
  <button className="quiet" type="button" disabled={!confirmed||!pasted.trim()||busy} onClick={async()=>{setBusy(true);try{const r=await request<{message:string}>('',{action:'sim_receipt',id:detail.id,signal:signal.id,table:pasted,simulationConfirmed:confirmed});setMessage(r.message);setPasted('');setConfirmed(false);await onChange();}catch(e){setMessage(message(e));}finally{setBusy(false);}}}>关联模拟回报</button>
  {messageText&&<p role="status">{messageText}</p>}</details>;
 }
+function IdeaForm({text,setText,recordId,setRecordId,disabled,submit}:{
+ text:string;setText:(value:string)=>void;recordId:string;setRecordId:(value:string)=>void;
+ disabled:boolean;submit:(input:IdeaInput)=>void;
+}){
+ const [history,setHistory]=useState(Boolean(recordId));
+ const [ideas,setIdeas]=useState<PersonalIdea[]|null>(null),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
+ useEffect(()=>{
+  if(!history)return;
+  let live=true;
+  setError('');setIdeas(null);
+  request<{ideas:PersonalIdea[]}>('?ideas=1')
+   .then(r=>{if(live)setIdeas(r.ideas);}).catch(e=>{if(live)setError(message(e));});
+  return ()=>{live=false;};
+ },[history,attempt]);
+ useEffect(()=>{if(recordId)setHistory(true);},[recordId]);
+ const selected=history?ideas?.find(i=>i.id===recordId):null;
+ const invalidSelection=history&&!!recordId&&!selected;
+ return <form id="personal-idea-form" className="personal-idea-form" onSubmit={e=>{
+  e.preventDefault();
+  if(disabled||invalidSelection||(!text.trim()&&!selected))return;
+  submit({text:text.trim()||undefined,recordId:selected?.id});
+ }}>
+  <label htmlFor="personal-idea">{selected?'补充想法（可选）':'你的想法'}</label>
+  <textarea id="personal-idea" rows={3} maxLength={4000} disabled={disabled} value={text}
+   placeholder="比如：我在观察哪只股票，想等什么变化？" onChange={e=>setText(e.target.value)}/>
+  <button type="button" className="quiet" aria-expanded={history} disabled={disabled}
+   onClick={()=>{if(history)setRecordId('');setHistory(!history);}}>{history?'收起历史记录':'选择一条历史记录'}</button>
+  {history&&<div className="personal-idea-history">
+   {error?<div role="alert">{error} <button type="button" className="quiet" onClick={()=>setAttempt(attempt+1)}>重新读取</button></div>
+    :ideas===null?<p role="status">正在读取你的记录…</p>
+    :ideas.length?<><label htmlFor="personal-idea-history">历史原话</label>
+     <select id="personal-idea-history" disabled={disabled} value={recordId} onChange={e=>setRecordId(e.target.value)}>
+      <option value="">选择记录</option>
+      {ideas.map(i=><option key={i.id} value={i.id}>{fmt(i.createdAt)} · {i.text.slice(0,65)}</option>)}
+     </select></>:<p className="muted">暂无可用于策略的历史原话，可以直接写下想法。</p>}
+   {selected&&<blockquote>{selected.text}</blockquote>}
+   {ideas&&invalidSelection&&<p role="status">这条记录已不可用，请重新选择或收起历史记录。</p>}
+  </div>}
+  <button className="small-primary" type="submit" disabled={disabled||invalidSelection||(!text.trim()&&!selected)}>生成个人草案</button>
+ </form>;
+}
+
 export function PersonalStrategyPanel({initial}:{initial?:string|null}){
  const [data,setData]=useState<Summary|null>(null),[key,setKey]=useState<string|null>(initial??null),[detail,setDetail]=useState<Detail|null>(null);
  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[day,setDay]=useState(''),[capital,setCapital]=useState(''),[replayDay,setReplayDay]=useState('');
+ const [ideaOpen,setIdeaOpen]=useState(false),[ideaText,setIdeaText]=useState(''),[ideaRecord,setIdeaRecord]=useState('');
  const refresh=useCallback(async()=>{setData(await request<Summary>());},[]);
  const reload=useCallback(async()=>{await refresh();if(key)setDetail(await request<Detail>('?watch='+encodeURIComponent(key)));},[refresh,key]);
  useEffect(()=>{let live=true;setDetail(null);setError('');request<Summary>().then(x=>{if(live)setData(x);}).catch(e=>{if(live)setError(message(e));});
   if(key)request<Detail>('?watch='+encodeURIComponent(key)).then(x=>{if(live)setDetail(x);}).catch(e=>{if(live)setError(message(e));});return()=>{live=false;};},[key]);
- const pending=!!data?.job&&['queued','running'].includes(data.job.status);
+ const marketPending=pendingJob(data?.job),personalPending=pendingJob(data?.personalJob),pending=marketPending||personalPending;
  useEffect(()=>{if(!pending)return;const t=setInterval(()=>{refresh().catch(e=>setError(message(e)));},2400);return()=>clearInterval(t);},[pending,refresh]);
  async function act(body:Record<string,unknown>,done=''){setBusy(true);setNotice('');setError('');try{const r=await request<{message?:string}>('',body);setNotice(r.message||done);await reload();}catch(e){setError(message(e));}finally{setBusy(false);}}
+ const detailRef=useRef<HTMLElement>(null);
+ useEffect(()=>{
+  if(detail?.id)detailRef.current?.scrollIntoView({block:'start'});
+ },[detail?.id]);
+ function openPlan(id:string){
+  setDay('');setCapital('');setReplayDay('');setNotice('');
+  if(key===id)detailRef.current?.scrollIntoView({block:'start'});
+  else setKey(id);
+ }
+ function supplementIdea(){
+  const prior=data?.personalJob?.input;
+  if(!ideaText.trim()&&!ideaRecord&&prior){
+   setIdeaText(prior.text||'');
+   setIdeaRecord(prior.recordId||'');
+  }
+  setIdeaOpen(true);
+  requestAnimationFrame(()=>document.getElementById('personal-idea')?.focus());
+ }
  const latest=detail?.versions[0];
- return <section className="strategy-panel"><div className="form-actions"><button className="small-primary" disabled={busy||pending||!data?.ready} onClick={()=>act({action:'generate'},'已安排从主题雷达选取三只股票。')}>根据市场生成草案</button></div>
+ return <section className="strategy-panel"><div className="form-actions strategy-paths">
+  <button className="small-primary" disabled={busy||marketPending||!data?.ready} onClick={()=>act({action:'generate'},'已安排从主题雷达选取三只股票。')}>根据市场生成草案</button>
+  <button className="outline" aria-expanded={ideaOpen} aria-controls="personal-idea-form" disabled={!data?.ready} onClick={()=>setIdeaOpen(!ideaOpen)}>根据我的想法生成草案</button>
+ </div>
  {data&&!data.ready&&<p>请先配置飞书应用机器人并向知衡本人私聊发送一条消息。个人策略会沿用这个私聊的授权与提醒。</p>}
- {data?.job&&<p role="status">{pending?'正在检查主题、行情和资料…':data.job.error||data.job.summary} {data.job.watch&&<button className="quiet" onClick={()=>setKey(data.job!.watch)}>核对新草案 →</button>}</p>}
+ {ideaOpen&&<IdeaForm text={ideaText} setText={setIdeaText} recordId={ideaRecord} setRecordId={setIdeaRecord} disabled={busy||personalPending||!data?.ready} submit={input=>act({action:'generate_personal',...input})}/>}
+ {data?.job&&<p role="status"><strong>市场草案</strong> · {marketPending?'正在检查主题、行情和资料…':data.job.error||data.job.summary} {data.job.watch&&<button className="quiet" onClick={()=>openPlan(data.job!.watch!)}>核对新草案 →</button>}</p>}
+ {data?.personalJob&&<p role="status"><strong>个人想法草案</strong> · {personalPending?'正在根据你的原话核对行情与规则…':data.personalJob.error||data.personalJob.summary} {data.personalJob.watch
+  ?<button className="quiet" onClick={()=>openPlan(data.personalJob!.watch!)}>核对个人草案 →</button>
+  :!personalPending&&<button className="quiet" onClick={supplementIdea}>补充想法</button>}</p>}
  {error&&<p className="weekly-status" role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  {data?.ready&&!data.plans.length&&!pending&&<p className="muted">还没有个人策略。生成后可以先看原始证据，再决定是否启用。</p>}
- {data?.plans.map(p=><button className="source-preview" aria-pressed={key===p.id} key={p.id} onClick={()=>{setKey(p.id);setDay('');setCapital('');setReplayDay('');setNotice('');}}><strong>{p.name}</strong> · {labels[p.state]||p.state}<span>{p.id}</span></button>)}
- {detail&&<article className="weekly-card"><h3>{detail.stock.name} · {labels[detail.state]||detail.state}</h3>
+ {data?.plans.map(p=><button className="source-preview" aria-pressed={key===p.id} key={p.id} onClick={()=>openPlan(p.id)}><strong>{p.name}</strong> · {labels[p.state]||p.state}<span>{p.origin==='personal'?'我的想法':p.origin==='market'?'市场信息':'本人计划'} · {p.id}</span></button>)}
+ {detail&&<article ref={detailRef} className="weekly-card"><h3>{detail.stock.name} · {labels[detail.state]||detail.state}</h3>
+ {detail.proposal?.origin==='personal'&&<section className="personal-idea-origin"><h4>这份草案根据你的原话提出</h4>
+  {detail.proposal.sources.filter(src=>src.kind==='personal').map(src=><div key={src.id}><small>{src.title} · {fmt(src.asOf)}</small><blockquote>{src.text}</blockquote></div>)}
+  {detail.proposal.constraints?.length?<><h4>沿用你明确写下的数值条件</h4>
+   <ul>{Array.from(new Set(detail.proposal.constraints.map(c=>c.quote))).map(quote=><li key={quote}>{quote}</li>)}</ul>
+   <p className="muted">其余数值为模型建议，启用前请逐条核对。</p></>:<p className="muted">草案中的数值为模型建议，启用前请逐条核对。</p>}
+
+ </section>}
  {detail.proposal&&<><p>{detail.proposal.theme} · {detail.proposal.checkRef} · {fmt(detail.proposal.createdAt)}</p>{detail.proposal.reasons.map(r=><section key={r.label}><h4>{r.label}</h4><p>{r.text}</p><Sources sources={detail.proposal!.sources} selected={r.sourceIds}/></section>)}</>}
  <details open={detail.state==='draft'}><summary>逐条核对策略规则</summary><p className="strategy-rules">{detail.card}</p></details>
  {['draft','paused'].includes(detail.state)&&<div className="strategy-action"><label>入场截止交易日 <input type="date" value={day} onChange={e=>setDay(e.target.value)}/></label><label>账户资金（可选，元） <input type="number" min="0.01" step="0.01" value={capital} onChange={e=>setCapital(e.target.value)}/></label><button className="small-primary" disabled={busy||!day||!!capital&&Number(capital)<=0} onClick={()=>act({action:'activate',id:detail.id,date:day,capital:capital?Number(capital):undefined})}>核对后启用</button></div>}

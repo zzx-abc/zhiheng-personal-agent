@@ -3,6 +3,8 @@ import {z} from 'zod';
 import {guard} from '../../../server/security';
 import {one,transaction} from '../../../server/db';
 import {privateWatch,queueMarketDraft,runStrategyAction,signalEvidence,strategyDetail,strategyWorkspace,webStrategyScope} from '../../../server/personal-watch/workspace';
+import {queuePersonalDraft,personalDraftStatus} from '../../../server/personal-draft-jobs';
+import {listPersonalInputs} from '../../../server/personal-watch/personal-input';
 import {weeklyStrategies} from '../../../server/personal-watch/weekly';
 import {importSimReceipt,signalForWatch} from '../../../server/personal-watch/sim-receipts';
 export const runtime='nodejs';
@@ -11,7 +13,8 @@ const watch=z.string().regex(/^P-[a-f\d]{8}$/i);
 const version=z.string().regex(/^V-[a-f\d-]{36}$/i);
 const day=z.iso.date();
 const actions=z.discriminatedUnion('action',[
- z.object({action:z.literal('generate')}),
+ z.object({action:z.literal('generate')}).strict(),
+ z.object({action:z.literal('generate_personal'),text:z.string().trim().min(1).max(4000).optional(),recordId:z.uuid().optional()}).strict(),
  z.object({action:z.literal('activate'),id:watch,date:day,capital:z.number().positive().finite().max(1000000000000).multipleOf(.01).optional()}),
  z.object({action:z.literal('pause'),id:watch}),
  z.object({action:z.literal('replay'),id:version,date:day}),
@@ -24,6 +27,7 @@ export async function GET(req:NextRequest){
  try{
   guard(req);
   const query=req.nextUrl.searchParams;
+  if(query.has('ideas'))return json({ideas:listPersonalInputs(privateScope())});
   if(query.has('week')){
    const reviewId=query.get('week');
    const period=reviewId==='recent'?{period_start:new Date(Date.now()-7*86400000).toISOString(),period_end:new Date().toISOString()}:
@@ -33,16 +37,22 @@ export async function GET(req:NextRequest){
    return json({period,items:s?weeklyStrategies(s.scope,period.period_start,period.period_end):[]});
   }
   if(query.has('signal'))return json(signalEvidence(privateScope(),watch.parse(query.get('watch')),z.string().min(5).max(95).parse(query.get('signal'))));
-  return json(query.has('watch')?await strategyDetail(privateScope(),watch.parse(query.get('watch'))):strategyWorkspace());
+  if(query.has('watch'))return json(await strategyDetail(privateScope(),watch.parse(query.get('watch'))));
+  const binding=webStrategyScope();
+  return json({...strategyWorkspace(),personalJob:binding?personalDraftStatus(binding.scope):null});
  }catch(e){return json({error:e instanceof Error?e.message:'读取策略失败。'},400);}
 }
 export async function POST(req:NextRequest){
  try{
   guard(req);
   if(!req.headers.get('content-type')?.includes('application/json'))return json({error:'仅接收 JSON 操作'},415);
-  const body=await req.text();if(body.length>12000)throw Error('输入过长，请只粘贴一行回报与表头。');
+  const body=await req.text();if(body.length>12000)throw Error('提交内容过长，请缩短后重试。');
   const a=actions.parse(JSON.parse(body));
   if(a.action==='generate')return json({runId:queueMarketDraft()},202);
+  if(a.action==='generate_personal'){
+   if(!a.text&&!a.recordId)throw Error('请写下想法或选择一条原话。');
+   return json({runId:queuePersonalDraft(a)},202);
+  }
   const s=privateScope();
   if(a.action==='sim_receipt'){
    privateWatch(s,a.id);const signal=signalForWatch(a.id,a.signal);

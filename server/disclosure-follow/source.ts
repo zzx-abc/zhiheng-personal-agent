@@ -44,6 +44,16 @@ async function post(route:string,fields:Record<string,string>,signal:AbortSignal
  if(!response.ok){await response.body?.cancel();throw Error('巨潮公告查询暂不可用（HTTP '+response.status+'）。');}
  return JSON.parse((await limitedBody(response,1024*1024)).toString('utf8'));
 }
+// Only an explicit public security code is sent to the issuer directory.
+export async function issuerByCode(symbol:string,signal:AbortSignal,transport:typeof fetch=fetch):Promise<Stock|null>{
+ if(!/^(?:sz(?:00|30)|sh(?:60|68))\d{4}$/.test(symbol))return null;
+ const code=symbol.slice(2);
+ const rows=await post('information/topSearch/query',{keyWord:code,maxNum:'8'},signal,transport);
+ if(!Array.isArray(rows))return null;
+ const matches=rows.filter(row=>row?.code===code&&row.category==='A股'&&row.delisted==='false'&&
+  typeof row.zwjc==='string'&&row.zwjc.trim().length>=2&&row.zwjc.length<=12);
+ return matches.length===1?{symbol,name:matches[0].zwjc.trim()}:null;
+}
 function pdfAddress(date:string,id:string){
  return attachmentOrigin+'finalpage/'+date+'/'+id+'.PDF';
 }
@@ -177,21 +187,31 @@ export function inspectDisclosureText({stock,item,question,askedAt}:Omit<Inspect
  return pdf.unreadPages.length||!pdf.pages.length?{status:'unreadable',reason:truncated}:{status:'unmatched'};
 }
 
+// Shared by disclosure follow-ups and strategy evidence. Only canonical CNINFO attachments
+// use the larger PDF budget; redirects, response size and magic bytes are checked here.
+export async function readDisclosurePdf(url:string,signal:AbortSignal,transport:typeof fetch=fetch){
+ const match=/^https:\/\/static\.cninfo\.com\.cn\/finalpage\/(\d{4}-\d{2}-\d{2})\/(\d{6,18})\.PDF$/i.exec(url);
+ if(!match||!validDisclosure({url,date:match[1],id:match[2],title:''}))throw Error('公告附件地址与披露编号、日期不符。');
+ const response=await transport(url,{redirect:'error',signal});
+ if(!response.ok){await response.body?.cancel();throw Error('巨潮公告正文暂不可用（HTTP '+response.status+'）。');}
+ if(Number(response.headers.get('content-length'))>15*1024*1024){await response.body?.cancel();throw Error('公告超过15MB，本轮没有读取正文。');}
+ const bytes=await limitedBody(response,15*1024*1024);
+ if(!bytes.subarray(0,5).equals(Buffer.from('%PDF-')))throw Error('公告附件未返回可辨认的 PDF 原文。');
+ return bytes;
+}
+
 export async function inspectDisclosure(input:InspectInput,transport:typeof fetch=fetch):Promise<Inspection>{
  verifyStock(input.stock);
  if(!validDisclosure(input.item))throw Error('公告附件地址与披露编号、日期不符。');
  const signal=AbortSignal.any([input.signal,AbortSignal.timeout(42000)]);
- const response=await transport(input.item.url,{redirect:'error',signal});
- if(!response.ok){await response.body?.cancel();throw Error('巨潮公告正文暂不可用（HTTP '+response.status+'）。');}
  try{
-  if(Number(response.headers.get('content-length'))>15*1024*1024){await response.body?.cancel();return {status:'unreadable',reason:'公告超过15MB，本轮没有读取正文。'};}
-  const bytes=await limitedBody(response,15*1024*1024);
-  if(!bytes.subarray(0,5).equals(Buffer.from('%PDF-')))return {status:'unreadable',reason:'公告附件未返回可辨认的 PDF 原文。'};
+  const bytes=await readDisclosurePdf(input.item.url,signal,transport);
   const {pdfText}=await import('../library/parse');
   const pages=await pdfText(bytes,signal);
   return inspectDisclosureText(input,pages);
  }catch(error){
   signal.throwIfAborted();
+  if(error instanceof Error&&/公告超过15MB|公告附件未返回/.test(error.message))return {status:'unreadable',reason:error.message};
   if(error instanceof Error&&/超过本轮读取上限|PDF解析/.test(error.message))return {status:'unreadable',reason:'PDF超出读取上限、加密或文字层解析失败。'};
   throw error;
  }

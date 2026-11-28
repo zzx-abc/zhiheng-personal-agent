@@ -87,6 +87,8 @@ async function verifyStrategyEntry(page){
   const generate=panel.getByRole('button',{name:'根据市场生成草案',exact:true});
   await expect(generate).toBeInViewport({ratio:1});
   await expect(generate).toBeDisabled();
+  const personal=panel.getByRole('button',{name:'根据我的想法生成草案',exact:true});
+  await expect(personal).toBeInViewport({ratio:1});await expect(personal).toBeDisabled();
   await expect(panel).toContainText('飞书应用机器人');
   await panel.getByRole('button',{name:'关闭窗口',exact:true}).click();
   await expect(page).not.toHaveURL(/#strategy$/);
@@ -133,6 +135,38 @@ async function verifyMarketDraft(page){
  await expect(panel).toContainText(/版本 V-[0-9a-f-]{36}/i);
  await expect(panel.getByRole('button',{name:'启用本机模拟'})).toBeVisible();
  await panel.getByRole('button',{name:'关闭窗口'}).click();
+ await page.goto(base+'/#strategy');
+ await panel.getByRole('button',{name:'根据我的想法生成草案',exact:true}).click();
+ const submit=panel.getByRole('button',{name:'生成个人草案',exact:true});
+ await expect(submit).toBeDisabled();
+ const thought='合成测试：我希望看到尾盘修复。';
+ await panel.getByLabel('你的想法',{exact:true}).fill(thought);
+ await submit.click();
+ await expect(panel).toContainText('正在根据你的原话核对');
+ seed('--idea-gap');
+ await expect(panel).toContainText('请补充要观察的具体证券。',{timeout:10000});
+ await panel.getByRole('button',{name:'补充想法',exact:true}).waitFor();
+ await page.reload();await panel.getByRole('button',{name:'补充想法',exact:true}).click();
+ await expect(panel.getByLabel('你的想法',{exact:true})).toHaveValue(thought);
+ await panel.getByRole('button',{name:'选择一条历史记录',exact:true}).click();
+ const source=panel.getByRole('combobox',{name:'历史原话'});
+ const idea=source.getByRole('option',{name:/合成测试记录：我想观察合成样例甲/});
+ await expect(idea).toHaveCount(1);
+ await source.selectOption(await idea.getAttribute('value'));
+ await expect(panel.locator('.personal-idea-history blockquote')).toContainText('合成样例乙和合成样例丙');
+ await expect(panel.getByLabel('补充想法（可选）')).toHaveValue(thought);
+ await submit.click();
+ await expect(panel).toContainText('正在根据你的原话核对');
+ const personal=JSON.parse(seed('--idea-process'));
+ await panel.getByRole('button',{name:'核对个人草案 →'}).click({timeout:10000});
+ await expect(panel.locator('.personal-idea-origin')).toContainText('合成样例乙和合成样例丙');
+ await expect(panel.locator('.personal-idea-origin')).toContainText(thought);
+ await expect(panel.locator('.personal-idea-origin')).toContainText('模型建议');
+ await expect(panel.locator('.strategy-rules')).toContainText(personal.watch);
+ await expect(panel.locator('.source-preview').filter({hasText:'市场信息'})).toContainText(watch);
+ await expect(panel.locator('.source-preview').filter({hasText:'我的想法'})).toContainText(personal.watch);
+ await panel.getByRole('button',{name:'关闭窗口'}).click();
+ console.log('PASS isolated browser: personal idea → supplement with history → own evidence → separate inactive draft');
  console.log('PASS isolated browser: market draft → weekly evidence/page 2 → original rules → confirmed version');
 }
 async function verifyObservations(page){

@@ -67,7 +67,8 @@ export function strategyWorkspace(){
  if(!binding)return {ready:false,plans:[],job:null};
  const s=binding.scope;
  const plans=all<Watch>('SELECT id,rules,state,created_at,last_result,until_day FROM personal_watches WHERE owner=? ORDER BY created_at DESC',strategyOwner(s)).filter(p=>marketProposalValid(s,p.id)).map(p=>({
-  id:p.id,name:rulesSchema.parse(JSON.parse(p.rules)).stock.name,state:p.state,createdAt:p.created_at}));
+  id:p.id,name:rulesSchema.parse(JSON.parse(p.rules)).stock.name,state:p.state,createdAt:p.created_at,
+  origin:one<{origin:string}>("SELECT COALESCE(json_extract(body,'$.origin'),'market') origin FROM personal_watch_proposals WHERE watch_id=?",p.id)?.origin??'manual'}));
  const job=one<{status:string;summary:string|null;error:string|null;watch:string|null}>(`SELECT r.status,json_extract(r.result,'$.summary') AS summary,r.error,j.watch FROM market_draft_jobs j
  JOIN runs r ON r.id=j.run_id JOIN feishu_scopes h ON j.source_scope=h.run_id
  WHERE h.app=? AND h.tenant=? AND h.sender=? AND h.chat=? AND h.generation=? ORDER BY r.rowid DESC LIMIT 1`,s.app,s.tenant,s.sender,s.chat,s.generation);
