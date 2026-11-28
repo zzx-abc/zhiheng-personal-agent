@@ -109,7 +109,12 @@ async function verifyContinuity(page){
 try{
  for(let i=0;i<60;i++){try{if((await fetch(base+'/api/agent')).ok)break}catch{}await new Promise(r=>setTimeout(r,500));if(i===59)throw Error(log)}
  browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(base);
- await expect(page.getByRole('heading',{name:'今天，想清楚哪一步？'})).toBeVisible();await expect(page.getByLabel('说说你的想法')).toBeVisible();await expect(page.locator('.sidebar,.context-panel')).toHaveCount(0);await page.screenshot({path:'artifacts/redesign-home-desktop.png',fullPage:true});
+ await expect(page.getByRole('heading',{name:'投资上，你在犹豫什么？'})).toBeVisible();await expect(page.getByLabel('说说你的想法')).toBeVisible();await expect(page.locator('.sidebar,.context-panel')).toHaveCount(0);await page.screenshot({path:'artifacts/redesign-home-desktop.png',fullPage:true});
+ const composer=page.getByRole('textbox',{name:'说说你的想法',exact:true});
+ await expect(composer).toHaveAttribute('placeholder',/比如：我原本想等订单兑现/);
+ await expect(page.getByRole('button',{name:'找回当时的理由'})).toHaveCount(0);
+ await page.getByRole('button',{name:'理一理换仓的理由'}).click();await expect(composer).toBeFocused();
+ await expect(composer).toHaveValue('我在犹豫要不要换仓，');await composer.fill('');
  await page.getByRole('button',{name:'每周回顾',exact:true}).click();await expect(page.getByRole('dialog',{name:'每周回顾'})).toBeVisible();await page.getByRole('button',{name:'关闭窗口'}).click();
  await page.goto(base+'/#weekly');await expect(page.getByRole('dialog',{name:'每周回顾'})).toBeVisible();await page.getByRole('button',{name:'关闭窗口'}).click();await page.goto(base);await expect(page.getByLabel('说说你的想法')).toBeVisible();
  await verifyOfflineRecovery(page);
@@ -118,7 +123,7 @@ try{
  let releasePost,postStored;const stored=new Promise(resolve=>postStored=resolve),release=new Promise(resolve=>releasePost=resolve);
  const holdPost=async route=>{if(route.request().method()!=='POST')return route.continue();const response=await route.fetch();postStored();await release;await route.fulfill({response});};
  await page.route('**/api/agent',holdPost);
- await page.getByLabel('说说你的想法').fill('测试样例：我担心订单质量，这不是交易规则。');await page.getByLabel('只记下来',{exact:true}).check();await page.getByRole('button',{name:'发送',exact:true}).click();
+ await page.getByLabel('说说你的想法').fill('测试样例：我担心订单质量，这不是交易规则。');await page.getByLabel('只记下来',{exact:true}).check();await page.getByRole('button',{name:'记下',exact:true}).click();
  await Promise.race([stored,new Promise((_,reject)=>setTimeout(()=>reject(Error('POST fixture did not finish')),10000))]);
  await page.getByLabel('说说你的想法').fill('测试样例：正在输入的下一条草稿');releasePost();
  await expect(page.locator('.user-text').filter({hasText:'测试样例：我担心订单质量，这不是交易规则。'})).toBeVisible();
@@ -126,11 +131,13 @@ try{
  await page.unroute('**/api/agent',holdPost);await page.getByLabel('说说你的想法').fill('');await page.reload();await page.locator('.fragment-card').filter({hasText:'测试样例：我担心订单质量，这不是交易规则。'}).getByRole('button').click();await expect(page.locator('.user-text').filter({hasText:'测试样例：我担心订单质量，这不是交易规则。'})).toBeVisible();
  // A new home capture must not inherit the currently open fragment or its topic.
  await page.getByRole('button',{name:'回到今天',exact:true}).click();
+ await expect(page.getByRole('button',{name:'找回当时的理由'})).toBeVisible();
+ await expect(composer).toHaveAccessibleDescription(/找回你当时的原话/);
  await page.getByLabel('说说你的想法').fill('测试样例：这是一条独立的盘面观察。');
- await page.getByLabel('只记下来',{exact:true}).check();await page.getByRole('button',{name:'发送',exact:true}).click();
+ await page.getByLabel('只记下来',{exact:true}).check();await page.getByRole('button',{name:'记下',exact:true}).click();
  await expect(page.locator('.user-text').filter({hasText:'测试样例：这是一条独立的盘面观察。'})).toBeVisible();
  await expect(page.locator('.user-text').filter({hasText:'测试样例：我担心订单质量，这不是交易规则。'})).toHaveCount(0);
- await page.getByLabel('说说你的想法').fill('测试样例：对这条观察补充一个依据。');await page.getByLabel('只记下来',{exact:true}).check();await page.getByRole('button',{name:'发送',exact:true}).click();
+ await page.getByLabel('说说你的想法').fill('测试样例：对这条观察补充一个依据。');await page.getByLabel('只记下来',{exact:true}).check();await page.getByRole('button',{name:'记下',exact:true}).click();
  await expect(page.locator('.user-text').filter({hasText:'测试样例：这是一条独立的盘面观察。'})).toBeVisible();
  await expect(page.locator('.user-text').filter({hasText:'测试样例：对这条观察补充一个依据。'})).toBeVisible();
  await page.reload();await expect(page.locator('.fragment-card')).toHaveCount(2);

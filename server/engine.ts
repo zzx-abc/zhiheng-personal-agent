@@ -1,3 +1,4 @@
+import {dilemmaInstructions} from './web-dilemma';
 import {saveTags,tagsFor,proactiveRecall,blockedSources,validateLinks,selectedLinks,saveLinks,applyLinkFeedback,recentLinks,relationContext} from './memory-learning';
 import {ZodError} from 'zod';
 import {packContext,leaderInput} from './context-budget';
@@ -73,6 +74,8 @@ export async function processRun(run:Run,testCall?:ModelCall){const controller=n
  let topic=run.topic_id?one<Topic>('SELECT * FROM topics WHERE id=?',run.topic_id):undefined;
  const originalTopic=run.topic_id;const hadWorkingState=!!currentState(run.topic_id);
  const call=testCall || agentCall(run.id,controller.signal);
+ const guidance=dilemmaInstructions(record.content);
+ const answerCall:ModelCall=guidance?(system,...args)=>call(system+'\n'+guidance,...args):call;
  let intake:Intake|undefined;let receipt:IntakeReceipt|undefined;
  if(run.mode==='auto'){
   phase(run,'understanding');const initial=await contextFor(run,record,topic,[],true);
@@ -119,8 +122,8 @@ export async function processRun(run:Run,testCall?:ModelCall){const controller=n
  const simpleQuote=quoteEvent&&JSON.parse(quoteEvent.detail).observation==='quote'&&intake&&!intake.review_required;
  phase(run,run.mode==='chat'||simpleQuote?'answering':'deliberating');
  let leader:Leader;
- if(run.mode==='chat'||simpleQuote){const mustRefresh=!!one("SELECT id FROM events WHERE run_id=? AND type='relationship_feedback_applied'",run.id)||!!run.topic_id||simpleQuote||!!recallRequest(run.id)||!!one("SELECT id FROM events WHERE run_id=? AND type='fragment_separated'",run.id)||receipt&&(receipt.contextChanged||receipt.focusUpdated||receipt.taskId||receipt.paused||receipt.needsTarget);leader=leaderSchema.parse((!mustRefresh?intake?.reply:null)??await call(contract+'严格依据程序执行回执报告保存、跟进或暂停。needsTarget=true表示没执行，不能说已完成，只问一个关键问题：要跟进或暂停哪个方向/公司？taskId存在只表示已保存手动委托，不代表查过或自动监测。'+leaderFormat,context,leaderSchema,images));assertCitations(leader,allowed);save('leader',leader);}
- else leader=await deliberate(call,context,allowed,images,save,reused);
+ if(run.mode==='chat'||simpleQuote){const mustRefresh=!!one("SELECT id FROM events WHERE run_id=? AND type='relationship_feedback_applied'",run.id)||!!run.topic_id||simpleQuote||!!recallRequest(run.id)||!!one("SELECT id FROM events WHERE run_id=? AND type='fragment_separated'",run.id)||receipt&&(receipt.contextChanged||receipt.focusUpdated||receipt.taskId||receipt.paused||receipt.needsTarget);leader=leaderSchema.parse((!mustRefresh?intake?.reply:null)??await answerCall(contract+'严格依据程序执行回执报告保存、跟进或暂停。needsTarget=true表示没执行，不能说已完成，只问一个关键问题：要跟进或暂停哪个方向/公司？taskId存在只表示已保存手动委托，不代表查过或自动监测。'+leaderFormat,context,leaderSchema,images));assertCitations(leader,allowed);save('leader',leader);}
+ else leader=await deliberate(answerCall,context,allowed,images,save,reused);
  const explicitCorrection=/(不是|理解错|纠正|更正|不再|取消|撤回|改为)/.test(record.content);
  const willCorrect=!one("SELECT id FROM events WHERE run_id=? AND type='relationship_feedback_applied'",run.id)&&explicitCorrection&&(leader.withdraw_memory_ids.length>0||/(理解错|更正|纠正|不是我的|我只是[\s\S]{0,100}不是)/.test(record.content));
  if(willCorrect&&((run.topic_id===originalTopic&&hadWorkingState)||currentState(run.topic_id))&&!leader.working_state){

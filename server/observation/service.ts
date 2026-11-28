@@ -1,4 +1,4 @@
-import {summaryText} from './strategy';
+import {periodicBrief} from './periodic-brief';
 import {interpretArchived} from './report-read';
 import './db';
 import {all,one,exec,id,now,transaction,revision,event,type Run} from '../db';
@@ -73,8 +73,7 @@ export function periodic(task:ObservationTask){return task.config.observationMod
 export function checkNotification(task:ObservationTask,report:ThemeReport,synthetic:boolean){
  const regular=periodic(task),changed=report.events.some(e=>e.notify);
  return {notify:!synthetic&&task.config.notification.channel==='feishu'&&(regular||changed),
- text:regular?summaryText(report,'定时检查')+'\n检查时间 '+new Date(report.observedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+
- (report.baseline?'\n本轮建立基线。':changed?'\n本轮有条件变化。':'\n本轮没有新增条件变化。'):themeNotification(report)};
+ text:regular?periodicBrief(report):themeNotification(report)};
 }
 function complete(run:Run,outcome:string,detail:unknown,result:unknown,status='succeeded'){exec('UPDATE observation_checks SET outcome=?,detail=? WHERE run_id=?',outcome,JSON.stringify(detail),run.id);exec("UPDATE runs SET status=?,phase='done',finished_at=?,result=? WHERE id=?",status,now(),JSON.stringify(result),run.id);}
 function message(task:ObservationTask,result:ReturnType<typeof detect>,frame:Frame){

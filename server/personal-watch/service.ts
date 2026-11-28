@@ -5,11 +5,15 @@ import type {ModelCall} from '../model';
 import {localParts,tradingDay,marketPhase} from '../observation/calendar';
 import {rulesSchema,entryVerdict,thirdSession,lotsAllowed,canSell,type Rules} from './rules';
 import {frame,historicalClose} from './feed';
+import {readWatchReview} from './review';
 
 db.exec(`CREATE TABLE IF NOT EXISTS personal_watches(
  id TEXT PRIMARY KEY,owner TEXT NOT NULL,scope TEXT NOT NULL,original TEXT NOT NULL,rules TEXT NOT NULL,
  state TEXT NOT NULL,until_day TEXT,capital REAL,buy_day TEXT,basis REAL,shares INTEGER,reduced INTEGER DEFAULT 0,
  last_slot TEXT,last_result TEXT,created_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS personal_watch_review_deliveries(
+ watch TEXT NOT NULL REFERENCES personal_watches(id) ON DELETE CASCADE,until_day TEXT NOT NULL,receipt TEXT NOT NULL UNIQUE,
+ status TEXT NOT NULL,message_id TEXT,created_at TEXT NOT NULL,PRIMARY KEY(watch,until_day));
  CREATE TABLE IF NOT EXISTS personal_watch_log(watch TEXT NOT NULL REFERENCES personal_watches(id) ON DELETE CASCADE,
  at TEXT NOT NULL,kind TEXT NOT NULL,detail TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS personal_watch_events(watch TEXT NOT NULL REFERENCES personal_watches(id) ON DELETE CASCADE,
@@ -115,12 +119,40 @@ async function check(p:Plan,r:Rules,date:string,minute:number,inputs:WatchInputs
      vwap:day.reduce((s,b)=>s+b.amount,0)/day.reduce((s,b)=>s+b.lots*100,0)};})};
  return {key,reason,at:stock.at,evidence};
 }
+async function deliverDueReview(send:Send){
+ const delivery=one<{watch:string;receipt:string;scope:string;state:string}>(`
+  SELECT d.watch,d.receipt,p.scope,p.state FROM personal_watch_review_deliveries d
+  JOIN personal_watches p ON p.id=d.watch
+  WHERE d.status='queued' ORDER BY d.created_at LIMIT 1`);
+ if(!delivery)return;
+ const scope:Scope=JSON.parse(delivery.scope);
+ if(delivery.state!=='expired'||!permitted(scope,true)){
+  exec("UPDATE personal_watch_review_deliveries SET status='cancelled' WHERE receipt=?",delivery.receipt);
+  return;
+ }
+ const review=readWatchReview(scope,delivery.watch);
+ if(!review)return;
+ // A restart after transmission has an unknown outcome. Do not silently send a second copy.
+ const claimed=exec("UPDATE personal_watch_review_deliveries SET status='unknown' WHERE receipt=? AND status='queued'",delivery.receipt);
+ if(!claimed.changes)return;
+ try{
+  const result=await send(scope.chat,review,delivery.receipt);
+  const status=result.code!==0?'failed':result.messageId?'sent':'unknown';
+  exec('UPDATE personal_watch_review_deliveries SET status=?,message_id=? WHERE receipt=?',status,result.messageId||null,delivery.receipt);
+ }catch{/* Ambiguous transport result is retained. The review stays available in the private chat. */}
+}
 export async function tickPersonalWatches(send:Send,inputs=liveInputs){
  const time=inputs.clock(),{date,minute}=localParts(time);
  const plans=all<Plan>("SELECT * FROM personal_watches WHERE state IN ('active','holding')");
  for(const p of plans){
   const s:Scope=JSON.parse(p.scope);if(!permitted(s,true))continue;
-  if(p.state==='active'&&date>p.until_day){exec("UPDATE personal_watches SET state='expired' WHERE id=?",p.id);continue;}
+  if(p.state==='active'&&(date>p.until_day||date===p.until_day&&minute>=900)){
+   transaction(()=>{
+    exec("UPDATE personal_watches SET state='expired' WHERE id=?",p.id);
+    exec("INSERT OR IGNORE INTO personal_watch_review_deliveries VALUES(?,?,?,'queued',NULL,?)",p.id,p.until_day,id(),now());
+   });
+   continue;
+  }
   if(marketPhase(time)!=='intraday'||[570,780].includes(minute)||time.getSeconds()<5)continue;
   const slot=date+' '+minute;
   const retry=p.last_slot===slot&&p.last_result?.includes('待核验：')&&time.getSeconds()>=35;
@@ -140,4 +172,5 @@ export async function tickPersonalWatches(send:Send,inputs=liveInputs){
    exec('UPDATE personal_watch_events SET status=? WHERE receipt=?',sent.code===0&&sent.messageId?'已送达平台':'发送失败',uuid);
   }catch(e){exec('UPDATE personal_watches SET last_result=? WHERE id=?',now()+' 待核验：'+(e instanceof Error?e.message:'数据或发送暂不可用'),p.id);}
  }
+ if(minute>=480&&minute<1260)await deliverDueReview(send);
 }

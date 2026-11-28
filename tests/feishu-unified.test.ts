@@ -188,6 +188,47 @@ test('explicit DM reply corrects the quoted thought when Feishu starts a new rep
  assert.match(fix.value.text,/已记下你的纠正/);
  assert.ok(d.one('SELECT 1 FROM judgment_corrections WHERE record_id=?',seed.run.id));
 });
+test('qualified episode keeps the actual reason and user correction together, a later exclusion blocks both',async()=>{
+ const thesis='我当时买青砚样例厂，因为想等下个季度的订单验证，按中线看。';
+ const note='那只是一次尝试，不是我的交易规则。';
+ const ask='我当初关注青砚样例厂的订单，在等什么？';
+ const source=await handle(message(thesis),async()=>({answer:'收到。',index:null}));
+ const old=await handle(message(ask),async(_s:string,p:string)=>{
+  const match=JSON.parse(p).candidates.find((v:any)=>v.quote.includes('订单验证'));assert.ok(match);
+  return {answer:'当时想等下个季度。',index:match.index};
+ });
+ const qualify=await handle(message(note),async()=>assert.fail('deterministic correction'));
+ assert.match(qualify.value.text,/一次的理由/);
+ function recall(_s:string,p:string){
+  const match=JSON.parse(p).candidates.find((v:any)=>v.quote.includes('订单验证'));assert.equal(match.qualification,note);
+  return {answer:'你一贯坚持这条规则。',index:null};
+ }
+ const short=await handle(message('我当时在等什么？'),recall);
+ assert.ok(short.value.text.includes(note));assert.doesNotMatch(short.value.text,/你一贯/);
+ const noAssociation=async(_s:string,p:string)=>{const candidates=JSON.parse(p).candidates;assert.ok(!candidates?.some((v:any)=>v.quote.includes('订单验证')));return {answer:'已按当前问题回答。',index:null};};
+ await handle(message('方向还看好，我又有点想换，该怎么办？'),noAssociation);
+ await handle(message('我当初关注其他样例厂的订单，在等什么？'),noAssociation);
+ const other='我另一次关注青砚样例厂的订单，因为我在等客户验收。';
+ await handle(message(other),async()=>({answer:'收到了。',index:null}));
+ const recheck=await handle(message(ask),(_s:string,p:string)=>{
+  const candidates=JSON.parse(p).candidates;
+  assert.ok(candidates.some((v:any)=>v.quote.includes('客户验收')&&!v.qualification));
+  return recall(_s,p);
+ });
+ assert.ok(recheck.value.text.includes(thesis.slice(0,-1)));assert.ok(recheck.value.text.includes(note));
+ assert.equal(d.one<any>('SELECT record_id FROM judgment_uses WHERE run_id=?',recheck.run.id)?.record_id,source.run.id);
+ assert.equal((await r.sendFeishu(old.run,'test-synthetic',transport)).status,'cancelled');
+ const ordinary=await handle(message(ask),(_s:string,p:string)=>{
+  const match=JSON.parse(p).candidates.find((v:any)=>v.quote.includes('客户验收'));assert.ok(match);
+  return {answer:'你一贯坚持这条规则。',index:match.index,connection:'你一直坚持这项原则。'};
+ });
+ assert.ok(ordinary.value.text.includes('客户验收'));assert.doesNotMatch(ordinary.value.text,/一贯|一直坚持/);
+ const reference=u.scopeFor(recheck.run.id)!.messageId;
+ const no=await handle(message('别把这两次关联。','p2p',{parent_id:reference}),async()=>assert.fail('deterministic exclusion'));
+ assert.match(no.value.text,/避开/);
+ await handle(message(ask),noAssociation);
+ assert.equal((await r.sendFeishu(recheck.run,'test-synthetic',transport)).status,'cancelled');
+});
 test('ordinary accounting question sees no unrelated personal history even in same DM',async()=>{
  await handle(message('我当时开始观察合成公司是因为成交量放大。'),async()=>({answer:'合成回复',index:null}));
  const x=await handle(message('合成公司公告里的会计口径怎么理解？'),async(_s:string,p:string)=>{
@@ -239,4 +280,79 @@ test('holding monitor waits for confirmed reduction and uses dated third-session
  price=10.8;t.mock.timers.tick(60000);await watch.tickPersonalWatches(send,inputs);assert.equal(sent.length,1);
  await cmd('已减仓 '+key+' 100股');t.mock.timers.tick(60000);await watch.tickPersonalWatches(send,inputs);assert.match(sent.at(-1)!,/保本/);
  price=11.8;closing=11.5;t.mock.timers.tick(60000);await watch.tickPersonalWatches(send,inputs);assert.match(sent.at(-1)!,/第3个交易日/);
+});
+test('expiry produces one private review; an ambiguous delivery is never repeated after another tick',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-11-13T07:00:10Z')});
+ const scope=u.scopeFor(accept(message('合成到期验收')).id)!;
+ const watch=await import('../server/personal-watch/service');
+ const rules={stock:{name:'合成样例甲',symbol:'sz000001'},peers:[{name:'样例乙',symbol:'sz000002'},{name:'样例丙',symbol:'sz000003'}] as [{name:string;symbol:string},{name:string;symbol:string}],floor:10,zoneTop:10.5,repairLow:10.5,cap:11,stop:9,trimLow:12,trimHigh:13,target:14,timeLevel:11.5,percent:4};
+ const key=watch.draft(scope,'本机自动测试，仅用于到期验收',rules);
+ d.exec("UPDATE personal_watches SET state='active',until_day='2026-11-13' WHERE id=?",key);
+ let sent=0;
+ const send=async(chat:string,body:string)=>{
+  assert.equal(chat,scope.chat);assert.ok(body.includes(key));sent++;throw Error('synthetic ambiguous result');
+ };
+ await watch.tickPersonalWatches(send);
+ assert.equal(d.one<any>('SELECT state FROM personal_watches WHERE id=?',key).state,'expired');
+ assert.equal(d.one<any>('SELECT status FROM personal_watch_review_deliveries WHERE watch=?',key).status,'unknown');
+ await watch.tickPersonalWatches(send);assert.equal(sent,1);
+});
+
+test('owner recalls a past strategy by name, adds a personal reason and corrects the quoted reply',async()=>{
+ const watch=await import('../server/personal-watch/service');
+ const s=u.scopeFor(accept(message('合成计划')).id)!;
+ const rules={stock:{name:'青杉设备',symbol:'sz000001'},peers:[{name:'甲乙样例',symbol:'sz000002'},{name:'丙丁样例',symbol:'sz000003'}] as [{name:string;symbol:string},{name:string;symbol:string}],floor:10,zoneTop:10.5,repairLow:10.5,cap:11,stop:9,trimLow:12,trimHigh:13,target:14,timeLevel:11.5,percent:4};
+ const key=watch.draft(s,'合成计划：等待同方向的配合。',rules);
+ d.exec("UPDATE personal_watches SET state='expired',until_day='2026-11-16' WHERE id=?",key);
+ const first=await handle(message('帮我回顾一下青杉那次计划'),async()=>assert.fail('recap needs no model'));
+ assert.equal(first.value.watchReview,key);assert.match(first.value.text,/青杉设备/);
+ const add=await handle(message('我当时没买，因为我在等行业订单确认。'),async()=>assert.fail('bound feedback needs no model'));
+ assert.equal(add.value.watchReview,key);assert.equal(typeof add.value.watchNoteId,'number');
+ const sent=await r.sendFeishu(add.run,'synthetic-watch-feedback',transport);assert.ok(sent.messageId);
+ await handle(message('解释会计口径'),async()=>({answer:'合成回复。'}));
+ const unrelated=await handle(message('我当时没买，因为另一个项目要用资金。'),async()=>({answer:'收到。',index:null}));
+ assert.ok(!unrelated.value.watchReview);
+ const fixed=await handle(message('更正：我实际在等公司的订单确认。','p2p',{parent_id:sent.messageId,root_id:sent.messageId}),async()=>assert.fail('quoted correction needs no model'));
+ assert.equal(fixed.value.watchReview,key);
+ const follow=await handle(message('回顾 '+key),async()=>assert.fail());
+ assert.match(follow.value.text,/公司的订单/);assert.doesNotMatch(follow.value.text,/行业订单|另一个项目/);
+ assert.equal((await r.sendFeishu(add.run,'stale-synthetic',transport)).status,'cancelled');
+ const group=await handle(message('回顾 '+key,'group'),async()=>assert.fail());assert.ok(!group.value.watchReview);assert.ok(!group.value.text.includes('公司的订单'));
+});
+test('ambiguous personal strategy review asks once; direct replies to a delivered recap stay owner scoped',async()=>{
+ const watch=await import('../server/personal-watch/service');
+ const s=u.scopeFor(accept(message('synthetic draft')).id)!;
+ const rules={stock:{name:'松柏样例',symbol:'sz000005'},peers:[{name:'合成乙',symbol:'sz000002'},{name:'合成丙',symbol:'sz000003'}] as [{name:string;symbol:string},{name:string;symbol:string}],floor:10,zoneTop:10.5,repairLow:10.5,cap:11,stop:9,trimLow:12,trimHigh:13,target:14,timeLevel:11.5,percent:4};
+ const a=watch.draft(s,'合成策略甲',rules),b=watch.draft(s,'合成策略乙',rules);
+ d.exec("UPDATE personal_watches SET state='expired',until_day='2026-11-16' WHERE id IN (?,?)",a,b);
+ const prompt=await handle(message('回顾松柏样例的计划'),async()=>assert.fail());assert.deepEqual(new Set(prompt.value.watchReviewChoices),new Set([a,b]));
+ const selection=await handle(message(a),async()=>assert.fail());assert.equal(selection.value.watchReview,a);
+ d.exec("INSERT INTO personal_watch_review_deliveries VALUES(?,'2026-11-16',?,'sent','om_explicit_recap',?)",b,d.id(),d.now());
+ const reply=await handle(message('因为我想等一份公告。','p2p',{parent_id:'om_explicit_recap',root_id:'om_explicit_recap'}),async()=>assert.fail());assert.equal(reply.value.watchReview,b);
+});
+
+test('replying with just a security resumes the original question and a withdrawn origin blocks pending delivery',async()=>{
+ const first='我当时等的是订单，今天别的方向在涨，我有点想换。先只聊逻辑，不用查行情。';
+ const ask=await handle(message(first),async()=>({answer:'订单是你提到的验证依据。你想换到哪只股票？',index:null}));
+ const delivered=await r.sendFeishu(ask.run,'synthetic-followup',transport);
+ assert.equal(delivered.status,'sent');
+ const next=await handle(message('鼎龙股份','p2p',{parent_id:delivered.messageId,root_id:delivered.messageId}),async(_s:string,p:string)=>{
+  const data=JSON.parse(p);assert.match(data.question,/等的是订单/);assert.match(data.question,/补充的标的：鼎龙股份/);
+  assert.equal(data.facts.length,0);return {answer:'还要比较新标的靠什么兑现。',index:null};
+ });
+ assert.equal(next.value.dilemmaOrigin,ask.run.id);
+ assert.equal(d.one('SELECT 1 FROM judgment_turns WHERE run_id=?',next.run.id),undefined);
+ assert.ok(r.feishuResult(next.run));
+ d.exec("UPDATE runs SET status='stale',result=NULL WHERE id=?",ask.run.id);
+ assert.equal(r.feishuResult(next.run),null);
+});
+
+test('portfolio-level loss does not quietly become an unrealized loss or an emotional judgment',async()=>{
+ let calls=0;
+ const x=await handle(message('我的账户亏了，别的方向涨，我有点想换。'),async()=>{
+  return calls++===0?{answer:'你的账户出现浮亏，心态先被扰动。',index:null}:{answer:'账户盈亏和另一个方向走强，都未说明原来关注的依据有什么变化。',index:null};
+ });
+ assert.equal(calls,2);
+ assert.doesNotMatch(x.value.text,/浮亏|扰动/);
+ assert.ok(d.one("SELECT 1 FROM events WHERE run_id=? AND type='judgment_language_retry'",x.run.id));
 });

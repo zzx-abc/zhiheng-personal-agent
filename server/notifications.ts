@@ -81,7 +81,14 @@ const stamp=(at:string)=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Sha
 export function notificationText(item:Receipt){
  if(item.kind==='test')return '知衡 · 飞书连接测试\n这是一条测试通知，不是投资分析。\n之后可接收每周回顾与委托核实任务的结果。自动通知是否开启，以知衡设置为准。';
  const run=one<Run&{finished_at:string}>('SELECT * FROM runs WHERE id=?',item.run_id);if(!run||!eligible(run)||!current(run))return null;
- if(run.mode==='observation'){const text=clip(JSON.parse(run.result||'{}').observation?.text,7000);if(!text)return null;if(!text.includes('知衡｜策略观察'))return text;radarCatalog();const refs=all<{number:number}>('SELECT e.number FROM radar_event_refs e JOIN observation_signals s ON s.id=e.signal_id WHERE s.run_id=?',run.id).map(e=>'E-'+e.number);return text+'\n'+(refs.length?'事件 '+refs.join('、')+'；@知衡 并带编号发送“查看证据 / 查看全部对象”；私聊可带编号分析。':'查看依据：开发电脑上的知衡 → 持续观察 → 检查记录。')+'\n运行诊断保存在本机，不提供无法访问的手机链接。';}
+ if(run.mode==='observation'){
+  const text=clip(JSON.parse(run.result||'{}').observation?.text,7000);
+  if(!text||!text.includes('知衡｜策略观察'))return text||null;
+  radarCatalog();
+  const refs=all<{number:number}>(`SELECT e.number FROM radar_event_refs e JOIN observation_signals s ON s.id=e.signal_id
+   WHERE s.run_id=? AND COALESCE(json_extract(s.payload,'$.notify'),1)=1`,run.id).map(e=>'E-'+e.number);
+  return refs.length?text+'\n事件 '+refs.join('、')+' · @知衡 查看证据':text;
+ }
  const label=run.status==='succeeded'?'已完成':run.status==='partial'?'部分完成':'未完成';
  const lines=[`知衡 · ${item.kind==='weekly'?'每周回顾':'委托核实'}${label}`,`执行时间：${stamp(run.finished_at||item.created_at)}（北京时间）`];
  const title=run.task_id?one<{title:string}>('SELECT title FROM tasks WHERE id=?',run.task_id)?.title:run.topic_id?one<{title:string}>('SELECT title FROM topics WHERE id=?',run.topic_id)?.title:null;

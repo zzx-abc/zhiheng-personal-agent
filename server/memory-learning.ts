@@ -1,3 +1,4 @@
+import {currentDilemma} from './web-dilemma';
 import {z} from 'zod';
 import {db,all,one,exec,id,now,bump,transaction,event,type RecordRow,type Run} from './db';
 import {captureContext} from './conversation-context';
@@ -99,7 +100,7 @@ export function feedbackWeight(recordId:string,targetId:string){
 }
 export function proactiveRecall(record:RecordRow):{query:string;reason:string}|null{
  const tags=tagsFor([record.id]);
- if(record.kind==='note'||captureContext(record.id)?.parent_id||!tags.some(t=>t.kind==='intent'&&t.label==='考虑调整'))return null;
+ if(record.kind==='note'||captureContext(record.id)?.parent_id||(!tags.some(t=>t.kind==='intent'&&t.label==='考虑调整')&&!currentDilemma(record.content)))return null;
  const hasPast=one("SELECT id FROM records WHERE role='user' AND id!=? AND kind NOT IN ('relation_feedback','tag_feedback','weekly_feedback') LIMIT 1",record.id);
  if(!hasPast)return null;
  const entities=tags.filter(t=>t.kind==='entity').map(t=>t.label).join(' ');
