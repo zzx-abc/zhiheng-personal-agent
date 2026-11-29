@@ -2,8 +2,14 @@ import {localParts} from '../observation/calendar';
 import {parseQuote} from '../market-data';
 import type {OpeningStock} from './opening-rules';
 
-export type OpeningFrame={at:string;prev:number;bars:{end:number;close:number;lots:number}[]};
+export type OpeningFrame={at:string;prev:number;open?:number|null;upperLimit?:number|null;bars:{end:number;close:number;lots:number}[]};
 const endpoint='https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=';
+// Tencent's SH/SZ SOCKET_MAP names fields 4 PrevClose, 5 Open, 47 LimitUp and 48 LimitDown.
+// https://wzq.gtimg.com/resources/web-quota-page/SuperData_v20260825.js
+function quotedPrice(raw:unknown){
+ if(typeof raw!=='string'||!/^\d+(?:\.\d{1,2})?$/.test(raw))return null;
+ const n=Number(raw);return n>0&&Number.isSafeInteger(Math.round(n*100))?n:null;
+}
 export function parseOpeningFrame(raw:unknown,stock:OpeningStock,date:string,end:number,readAt:Date):OpeningFrame{
  const payload=raw as {code?:number;data?:Record<string,{data?:{date?:string;data?:unknown[]};qt?:Record<string,unknown[]>}>};
  const group=payload?.data?.[stock.symbol],series=group?.data,fields=group?.qt?.[stock.symbol];
@@ -29,7 +35,12 @@ export function parseOpeningFrame(raw:unknown,stock:OpeningStock,date:string,end
   previousLots=total;expected++;
  }
  if(expected!==end+1)throw Error(stock.name+' 缺少完整的开盘分时。');
- return {prev:quote.previousClose,at:quote.asOf,bars};
+ const open=quotedPrice(fields[5]),upper=quotedPrice(fields[47]),lower=quotedPrice(fields[48]);
+ // Non-limited/debut A-shares and incomplete/contradictory quotes cannot establish a limit hit.
+ const prices=[quote.price,quote.high,quote.low,open,...bars.map(b=>b.close)];
+ const validLimit=!/^[NC]/.test(stock.name)&&upper!==null&&lower!==null&&lower<quote.previousClose&&upper>quote.previousClose&&
+  prices.every(p=>p!==null&&p>=lower&&p<=upper);
+ return {prev:quote.previousClose,open,upperLimit:validLimit?upper:null,at:quote.asOf,bars};
 }
 export async function openingFrame(stock:OpeningStock,date:string,end:number):Promise<OpeningFrame>{
  const response=await fetch(endpoint+stock.symbol,{redirect:'error',signal:AbortSignal.timeout(9000)});
