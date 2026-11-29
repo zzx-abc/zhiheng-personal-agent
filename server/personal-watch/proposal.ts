@@ -105,7 +105,7 @@ async function generateDraft(s:Scope,runId:string,call:ModelCall,options:Persona
  }else{
   try{check=latestCheck(s);}catch{return abstain('未找到本次获准使用的主题雷达检查。需要先完成一次含证券行情的主题检查。');}
   const themes=eligibleThemes(check,at);observedAt=themes.at;pools=themes.pools;
-  if(!pools.length)return abstain('最近的雷达检查中没有同时具备三只有业务来源、历史可比行情的已核实公司，或快照已过期。');
+  if(!pools.length)return abstain(themes.gap);
  }
  const shortlist=pools.map(p=>({...p,stocks:p.stocks.map(({sources,...rest})=>rest)}));
  let chosen:z.infer<typeof selection>;

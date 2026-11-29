@@ -1,24 +1,65 @@
+import {isDeepStrictEqual} from 'node:util';
 import {chinaDate,fetchMarketData,type MarketSummary} from '../market-data';
 import {localParts,tradingDay,previousSessions,marketPhase} from '../observation/calendar';
 import {fetchPage,htmlText} from '../library/web';
 import {pdfText} from '../library/parse';
 import {readDisclosurePdf} from '../disclosure-follow/source';
-import type {ThemeReport,StockView,ThemeView} from '../observation/theme-types';
+import type {Theme,ThemeReport,StockView,ThemeView} from '../observation/theme-types';
 import type {Check} from '../feishu/radar-checks';
 import type {ProposalSource} from './proposal-store';
 
 export type Candidate=Pick<StockView,'name'|'symbol'|'segments'|'role'|'relative3'|'relative5'|'sources'>;
 export type Pool={id:string;name:string;scope:string;stocks:Candidate[]};
-export function eligibleThemes(check:Check,at:Date):{at:string;pools:Pool[]}{
+type ArchivedFrame={observedAt?:string;themeConfigs?:Theme[]};
+
+// Older reports omitted verifiedMember. The paired frame has the membership and
+// source list used in that check. Today's editable catalog cannot attest to it.
+function frozenTheme(frame:ArchivedFrame,theme:ThemeView,observedAt:string){
+ if(frame.observedAt!==observedAt||!Array.isArray(frame.themeConfigs))return;
+ const matches=frame.themeConfigs.filter(cfg=>cfg?.id===theme.id&&cfg.version===theme.version);
+ if(matches.length!==1)return;
+ const cfg=matches[0];
+ if(cfg.name===theme.name&&Number.isInteger(cfg.version)&&cfg.version>0&&
+   Date.parse(cfg.effectiveAt)<=Date.parse(observedAt)&&Array.isArray(cfg.members))return cfg;
+}
+
+function verifiedForCheck(stock:StockView,config?:Theme){
+ if(stock.verifiedMember===false)return false;
+ if(stock.verifiedMember!==undefined)return stock.verifiedMember===true;
+ const members=config?.members.filter(member=>member.symbol===stock.symbol);
+ if(members?.length!==1)return false;
+ const [member]=members;
+ return member.verified===true&&member.name===stock.name&&member.role===stock.role&&
+  isDeepStrictEqual(member.segments,stock.segments)&&isDeepStrictEqual(member.sources,stock.sources);
+}
+
+export function eligibleThemes(check:Check,at:Date):{at:string;pools:Pool[];gap:string}{
  const report=JSON.parse(check.detail).themeReport as ThemeReport;
  const time=Date.parse(report.observedAt),earliest=previousSessions(chinaDate(at),2)[0];
- if(!earliest||!Number.isFinite(time)||time>+at||chinaDate(new Date(time))<earliest)return {at:report.observedAt,pools:[]};
- const pools=report.themes.slice(0,12).map((t:ThemeView)=>({id:t.id,name:t.name,scope:t.scope,stocks:t.stocks
-  .filter(s=>s.verifiedMember===true&&s.role!=='pending'&&s.historyDays>=5&&s.sources?.length&&
-   [s.relative3,s.relative5].every(x=>typeof x==='number'&&Number.isFinite(x))&&/^(?:sz(?:00|30)|sh(?:60|68))\d{4}$/.test(s.symbol))
-  .slice(0,24).map(({symbol,name,segments,role,relative3,relative5,sources})=>({symbol,name,segments,role,relative3,relative5,sources}))}))
-  .filter(t=>t.stocks.length>=3);
- return {at:report.observedAt,pools};
+ const empty=(gap:string)=>({at:report.observedAt,pools:[],gap});
+ if(!Number.isFinite(time)||time>+at)return empty('雷达归档缺少可核对的观察时间，请重新检查主题。');
+ if(!earliest||tradingDay(chinaDate(at))===null)return empty('交易日历暂未覆盖本次检查所需的日期。');
+ const date=chinaDate(new Date(time));
+ if(date<earliest)return empty('最近一次主题雷达观察在 '+date+'，快照已过期。请先更新市场观察。');
+ const frame=JSON.parse(check.payload) as ArchivedFrame;
+ const pools:Pool[]=[],counts:string[]=[];
+ for(const theme of report.themes.slice(0,12)){
+  const config=frozenTheme(frame,theme,report.observedAt);
+  const verified=theme.stocks.filter(stock=>verifiedForCheck(stock,config)&&
+   (stock.role==='core'||stock.role==='auxiliary')&&Array.isArray(stock.sources)&&stock.sources.length>0&&
+   /^(?:sz(?:00|30)|sh(?:60|68))\d{4}$/.test(stock.symbol));
+  const stocks=verified.filter(stock=>Number.isInteger(stock.historyDays)&&stock.historyDays>=5&&
+   Number.isFinite(stock.relative3)&&Number.isFinite(stock.relative5))
+   .slice(0,24).map(({symbol,name,segments,role,relative3,relative5,sources})=>({symbol,name,segments,role,relative3,relative5,sources}));
+  if(stocks.length>=3)pools.push({id:theme.id,name:theme.name,scope:theme.scope,stocks});
+  else{
+   const issues=[];
+   if(theme.stocks.length>verified.length)issues.push((theme.stocks.length-verified.length)+' 只未通过成员及来源核对');
+   if(verified.length>stocks.length)issues.push((verified.length-stocks.length)+' 只缺少可比行情');
+   counts.push(theme.name+' '+stocks.length+' 只'+(issues.length?'（'+issues.join('，')+'）':''));
+  }
+ }
+ return {at:report.observedAt,pools,gap:pools.length?'':date+' 的主题检查需要同一主题至少三只证券同时有已核验的业务来源和可比行情。此次符合条件的数量为'+counts.join('、')+'。'};
 }
 export async function quotesFor(stocks:Candidate[],signal:AbortSignal){
  return (await fetchMarketData({instruments:stocks.map(({symbol,name})=>({symbol,name,role:'subject'})),observation:'daily',sessions:5},signal)).data.instruments;

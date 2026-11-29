@@ -7,6 +7,8 @@ import path from 'node:path';
 import type {MarketSummary} from '../server/market-data';
 import type {Candidate} from '../server/personal-watch/proposal-sources';
 import type {ModelCall} from '../server/model';
+import type {ThemeReport,Theme} from '../server/observation/theme-types';
+import {fixture} from './fixtures/radar-frame';
 process.env.AGENT_DATA_DIR=mkdtempSync(path.join(tmpdir(),'zh-market-proposal-'));
 process.env.AGENT_TEST_MODE='1';
 await import('../server/notifications');
@@ -25,11 +27,14 @@ const options={clock:()=>new Date('2026-11-14T10:10:00+08:00'),
  quotes:async(stocks:Candidate[])=>stocks.map(st=>({name:st.name,symbol:st.symbol,quote:{asOf:stamp,previousClose:10.4,price:10.55,high:10.7,low:10.1},history:{start:'2026-11-06',end:'2026-11-13',intervals:5,returnPercent:2}} as MarketSummary)),
  material:async(st:Candidate,i:number)=>({id:'M'+i,kind:'material' as const,symbol:st.symbol,title:'合成公开段落',asOf:stamp,text:'合成资料：提供同一主题的产品。',url:'https://example.com/test.pdf#page=2'})};
 function run(){const key=d.id();d.exec("INSERT INTO runs(id,mode,status,revision,created_at) VALUES(?,'market_draft','running',0,?)",key,d.now());return key;}
-function setup(){
- const task=obs.createObservation({}),frame=d.id(),source=d.id();
+function bindOwner(task:string){
  fc.saveConnection({appId:'cli_test',appSecret:'test-fixture-only',allowedUsers:['ou_1'],allowedChats:[],enabled:true,collectionMode:false});
  const s:import('../server/feishu/unified-store').Scope={app:'cli_test',tenant:'synthetic',sender:'ou_1',chat:'oc_dm',scene:'p2p',generation:fc.connection()!.generation,eventId:'x',messageId:'om_1',thread:''};
  writeFileSync(auth.profilePath,JSON.stringify({environment:'test',enabled:true,appId:s.app,tenantKey:s.tenant,ownerOpenId:s.sender,botOpenId:'ou_bot',radarChatId:'oc_group',taskIds:[task]}));
+ return s;
+}
+function setup(){
+ const task=obs.createObservation({}),s=bindOwner(task),frame=d.id(),source=d.id();
  d.exec("INSERT INTO runs(id,mode,status,revision,created_at,task_id) VALUES(?,'observation','succeeded',0,?,?)",source,stamp,task);
  d.exec("INSERT INTO observation_frames VALUES(?,?,?)",frame,stamp,JSON.stringify({synthetic:true}));
  const stocks=universe.map(st=>({...st,verifiedMember:true,historyDays:8,relative3:1.3,relative5:2.5,role:'core',segments:['样例'],sources:[{claim:'样例产品',url:'https://example.com/test.pdf'}]}));
@@ -64,6 +69,58 @@ test('missing peer, invented ticker, stale snapshot or unknown source cannot bec
  const bogus:ModelCall=async sys=>sys.includes('你在设计')?choice:{...design,reasons:design.reasons.map(r=>({...r,sourceIds:['invented']}))};
  assert.match((await pr.generateMarketDraft(s,run(),bogus,options)).text,/理由尚未/);
  assert.equal(count(),before);
+});
+
+test('an archived radar check can produce a market draft from its original membership evidence',async()=>{
+ const {eligibleThemes}=await import('../server/personal-watch/proposal-sources');
+ const {referenceCheck}=await import('../server/feishu/radar-checks');
+ const frame=fixture();
+ const task=obs.createObservation({observationMode:'theme_watch',themes:frame.themeConfigs!.map(({id,version})=>({id,version}))});
+ const s=bindOwner(task);
+ obs.setObservationStatus(task,'activate',frame.observedAt);
+ const rid=obs.requestObservationCheck(task,frame.observedAt);
+ d.exec("UPDATE runs SET status='running' WHERE id=?",rid);
+ await obs.processObservation(d.one<import('../server/db').Run>('SELECT * FROM runs WHERE id=?',rid)!,async()=>frame,()=>new Date(frame.observedAt));
+ const check=referenceCheck(s,rid);
+ const detail=JSON.parse(check.detail) as {themeReport:ThemeReport};
+ const current=eligibleThemes(check,options.clock()).pools;
+ const pool=current.find(theme=>theme.id==='semiconductor-local')!;
+ assert.equal(pool.stocks.length,8);
+ const stocks=detail.themeReport.themes.flatMap(theme=>theme.stocks);
+ assert.ok(stocks.every(stock=>typeof stock.verifiedMember==='boolean'));
+ // The old writer archived the full frame but omitted this report field.
+ for(const stock of stocks)delete stock.verifiedMember;
+ const legacyDetail=JSON.stringify(detail);
+ d.exec('UPDATE observation_checks SET detail=? WHERE run_id=?',legacyDetail,rid);
+ const legacy={...check,detail:legacyDetail};
+ assert.deepEqual(eligibleThemes(legacy,options.clock()).pools,current);
+ const [main,...references]=pool.stocks;
+ const selected={pick:{themeId:pool.id,main:main.symbol,peers:references.slice(0,2).map(stock=>stock.symbol)},gap:''};
+ const result=await pr.generateMarketDraft(s,run(),async system=>system.includes('你在设计')?selected:design,options);
+ assert.ok(result.watchId,result.text);
+ const draft=pr.readMarketProposal(s,result.watchId)!;
+ assert.equal(draft.checkRef,'R-'+check.number);
+ assert.equal(draft.rules.stock.symbol,main.symbol);
+ assert.equal(d.one<{detail:string}>('SELECT detail FROM observation_checks WHERE run_id=?',rid)?.detail,legacyDetail);
+
+ const symbols=(payload:string,report=legacy.detail)=>eligibleThemes({...legacy,payload,detail:report},options.clock())
+  .pools.flatMap(theme=>theme.stocks.map(stock=>stock.symbol));
+ const changedFrame=(change:(archived:typeof frame,theme:Theme)=>void)=>{
+  const archived=JSON.parse(check.payload) as typeof frame;
+  change(archived,archived.themeConfigs!.find(theme=>theme.id===pool.id)!);
+  return JSON.stringify(archived);
+ };
+ assert.deepEqual(symbols(changedFrame(archive=>{delete archive.themeConfigs;})),[]);
+ assert.deepEqual(symbols(changedFrame(archive=>{archive.observedAt=stamp;})),[]);
+ assert.ok(!symbols(changedFrame((_,theme)=>{theme.version++;})).includes(main.symbol));
+ assert.ok(!symbols(changedFrame((_,theme)=>{theme.members.find(member=>member.symbol===main.symbol)!.verified=false;})).includes(main.symbol));
+ assert.ok(!symbols(changedFrame((_,theme)=>{theme.members.find(member=>member.symbol===main.symbol)!.sources[0].url='https://example.com/unrelated.pdf';})).includes(main.symbol));
+ const target=stocks.find(stock=>stock.symbol===main.symbol)!;
+ target.verifiedMember=false;
+ assert.ok(!symbols(legacy.payload,JSON.stringify(detail)).includes(main.symbol));
+ delete target.verifiedMember;
+ target.relative5=null;
+ assert.ok(!symbols(legacy.payload,JSON.stringify(detail)).includes(main.symbol));
 });
 
 test('a personal hypothesis and an explicit amount can produce a draft without a radar check',async()=>{
