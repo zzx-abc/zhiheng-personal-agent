@@ -54,6 +54,15 @@ export async function issuerByCode(symbol:string,signal:AbortSignal,transport:ty
   typeof row.zwjc==='string'&&row.zwjc.trim().length>=2&&row.zwjc.length<=12);
  return matches.length===1?{symbol,name:matches[0].zwjc.trim()}:null;
 }
+// Only used after the person asks to verify the displayed, editable issuer names.
+export async function issuerByShortName(name:string,signal:AbortSignal,transport:typeof fetch=fetch):Promise<Stock|null>{
+ if(!/^[A-Za-z0-9*\u3400-\u9fff]{2,12}$/.test(name))return null;
+ const rows=await post('information/topSearch/query',{keyWord:name,maxNum:'12'},signal,transport);
+ if(!Array.isArray(rows))return null;
+ const exact=rows.filter(x=>x?.zwjc===name&&x.category==='A股'&&x.delisted==='false'&&/^(?:00|30|60|68)\d{4}$/.test(x.code));
+ if(exact.length!==1)return null;
+ const {code}=exact[0];return {name,symbol:(code.startsWith('6')?'sh':'sz')+code};
+}
 function pdfAddress(date:string,id:string){
  return attachmentOrigin+'finalpage/'+date+'/'+id+'.PDF';
 }

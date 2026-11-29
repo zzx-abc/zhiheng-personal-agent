@@ -52,3 +52,26 @@
 .personal-idea-form textarea, .personal-idea-form select { width: 100%; min-width: 0; padding: .6rem; color: var(--ink); background: var(--white); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
 .personal-idea-history { min-width: 0; }
 .personal-idea-history blockquote, .personal-idea-origin blockquote { margin: .4rem 0; border-left: 2px solid var(--sage); padding-left: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.material-composer { margin: 1rem 0; padding: 1rem; border: 1px dashed var(--sage); border-radius: 12px; background: var(--soft); display: grid; gap: .55rem; }
+.material-composer h3 { font-size: 1.03rem; margin: 0; }
+.material-composer textarea, .material-library input:not([type="checkbox"]) { box-sizing: border-box; width: 100%; min-width: 0; padding: .65rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--white); font: inherit; }
+.material-composer > button { justify-self: start; }
+.material-composer .form-actions { margin: 0; }
+.material-composer input[hidden] { display: none; }
+.material-items { margin: 0; padding: 0; display: grid; gap: .3rem; }
+.material-items li { min-width: 0; display: flex; align-items: center; gap: .6rem; }
+.material-items li span, .material-library label span { min-width: 0; overflow-wrap: anywhere; }
+.material-items li button { flex: none; margin-left: auto; }
+.material-thumb { width: 2.6rem; height: 2.6rem; object-fit: contain; background: var(--white); border-radius: 4px; }
+.material-library { max-height: 15rem; overflow: auto; padding: .5rem; background: var(--white); border-radius: 8px; }
+.material-library label { display: flex; align-items: baseline; gap: .5rem; margin: .65rem 0; }
+.material-library small, .material-detail blockquote small { display: block; color: var(--muted); }
+.material-detail { padding: .5rem .85rem 1rem; }
+.material-detail ol { padding-left: 1.35rem; }
+.material-detail li::marker { color: var(--sage); }
+.material-detail li p { margin: .4rem 0; }
+.material-detail details summary { cursor: pointer; }
+.material-original { margin: .45rem 0; overflow-wrap: anywhere; }
+.material-original img { display: block; max-width: 100%; height: auto; max-height: 70vh; object-fit: contain; margin: .5rem 0; }
+.material-original blockquote { white-space: pre-wrap; }

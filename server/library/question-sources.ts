@@ -16,7 +16,7 @@ function hasTable(name:string){return !!one("SELECT 1 FROM sqlite_master WHERE t
 
 // The receipt belongs to the entry, not the deduplicated file. A missing or mixed identity
 // makes the entry's title, purpose and current version unsafe to return to this destination.
-function visibleEntry(key:string,s?:Scope){
+export function visibleEntry(key:string,s?:Scope){
  const rows=all<ReceiptRow>(`SELECT i.id,i.channel,i.sender,i.conversation,i.message_id,i.event_key FROM library_submissions x LEFT JOIN library_ingestions i ON i.id=x.ingestion_id WHERE x.entry_id=?`,key);
  return rows.length>0&&rows.every(i=>{
   if(i.channel==='web')return i.sender==='local'&&i.conversation==='local'&&i.message_id===null;
