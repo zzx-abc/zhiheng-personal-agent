@@ -1,4 +1,5 @@
 import {tickMarketContexts} from './personal-watch/market-environment';
+import {tickRotationWatches} from './personal-watch/rotation-watch';
 import {tickOpeningObservations} from './personal-watch/opening-observation';
 import {tickPaperTracking} from './personal-watch/replay';
 import {processMaterialDraft,wakeMaterialDrafts} from './personal-watch/material-drafts';
@@ -41,6 +42,7 @@ async function loop(){while(!quitting){
  lanes.launch('connection',syncFeishu);
  lanes.launch('material-market',tickMarketContexts);
  lanes.launch('paper-tracking',tickPaperTracking);
+ lanes.launch('rotation-watch',()=>tickRotationWatches(privateDeliveryReady()?sendFeishuText:null));
  lanes.launch('opening-observation',()=>tickOpeningObservations(privateDeliveryReady()?sendFeishuText:null));
  lanes.launch('personal-watch',()=>tickPersonalWatches(feishuTransport.send!));
  lanes.launch('disclosure-follow',async()=>{await tickDisclosureFollows();});

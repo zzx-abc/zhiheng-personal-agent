@@ -5,6 +5,7 @@ import type {weeklyStrategies} from '../server/personal-watch/weekly';
 import type {personalDraftStatus} from '../server/personal-draft-jobs';
 import type {MarketProposal} from '../server/personal-watch/proposal-store';
 import {apiFetch} from './network';
+import {RotationStatus} from './rotation-status';
 import {MaterialStrategy,type MaterialItem,type MaterialDraft} from './material-strategy';
 type Detail=Awaited<ReturnType<typeof strategyDetail>>;
 type Summary=ReturnType<typeof strategyWorkspace>&{personalJob:ReturnType<typeof personalDraftStatus>;materialDrafts:MaterialDraft[]};
@@ -127,6 +128,7 @@ export function PersonalStrategyPanel({initial,materials,initialNote}:{initial?:
  </div>
  {data&&!data.ready&&<p>请先配置飞书应用机器人并向知衡本人私聊发送一条消息。个人策略会沿用这个私聊的授权与提醒。</p>}
  {ideaOpen&&<IdeaForm text={ideaText} setText={setIdeaText} recordId={ideaRecord} setRecordId={setIdeaRecord} disabled={busy||personalPending||!data?.ready} submit={input=>act({action:'generate_personal',...input})}/>}
+ {data?.ready&&<RotationStatus/>}
  <MaterialStrategy initial={materials} initialNote={initialNote} drafts={data?.materialDrafts||[]} ready={!!data?.ready} onChange={refresh}/>
  {data?.job&&<p role="status"><strong>市场草案</strong> · {marketPending?'正在检查主题、行情和资料…':data.job.error||data.job.summary} {data.job.watch&&<button className="quiet" onClick={()=>openPlan(data.job!.watch!)}>核对新草案 →</button>}</p>}
  {data?.personalJob&&<p role="status"><strong>个人想法草案</strong> · {personalPending?'正在根据你的原话核对行情与规则…':data.personalJob.error||data.personalJob.summary} {data.personalJob.watch
